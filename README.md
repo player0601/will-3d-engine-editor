@@ -1,6 +1,6 @@
 # Will 3D Engine Editor
 
-A level editor for **Will Rock** (Saber Interactive, 2003). It opens the game's own levels (`.lg`), changes them or
+A level editor for **Will Rock** (Saber Interactive, 2003). It opens the games own levels (`.lg`), changes them or
 starts new ones, bakes the light and starts the level in the game with one key.
 
 **Version 0.99 (beta).** You need your own copy of Will Rock. No game models, textures, sounds or levels are included.
@@ -14,9 +14,9 @@ starts new ones, bakes the light and starts the level in the game with one key.
 - **Water, lava and acid:** click inside a pool and it fills up to the walls
 - **Light:** bakes lightmaps, on all processor cores
 - **Cutscenes and animation:** key the camera and objects, with curves, sound and music
-- **Models:** put any of the game's models in a level, choose the skin and starting animation, and make new animations
+- **Models:** put any of the games models in a level, choose the skin and starting animation, and make new animations
 - **Speed:** visibility rooms, so big levels run well
-- **Parts:** take doors, lifts and scenery out of the game's levels and use them in yours
+- **Parts:** take doors, lifts and scenery out of the games levels and use them in yours
 - **Playtest:** F5 starts your level
 - **Projects:** a level with its own textures and sounds in one folder, shared as a zip
 
@@ -61,9 +61,7 @@ The editor starts with `python wr_lgedit.py`.
 - The F5 game is a rebuild of the real one, so try your level in the original too.
 - Python newer than 3.13 may not work yet, because of pygame.
 
-What changed: [CHANGELOG.md](CHANGELOG.md).
-
 ## Legal
 
 [MIT licence](LICENSE) for the editor. Will Rock is (c) Saber Interactive / Ubisoft; this is a fan project, not
-affiliated with or endorsed by either. Levels made from the game's own levels contain their work.
+affiliated with or endorsed by either. Levels made from the games own levels contain their work.
