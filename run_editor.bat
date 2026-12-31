@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0src"
 set "PY="
 where py >nul 2>nul && py -3.13 -c "" >nul 2>nul && set "PY=py -3.13"
 if not defined PY (
@@ -7,7 +7,7 @@ if not defined PY (
 )
 if not defined PY (
   echo Python was not found. Install Python 3.13 and tick "Add python.exe to PATH".
-  echo See readme.txt.
+  echo See alsoreadme.txt.
   pause
   exit /b 1
 )

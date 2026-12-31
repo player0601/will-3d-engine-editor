@@ -1,0 +1,23 @@
+# your settings and prefabs
+wr_lgedit_config.json
+prefabs/
+mods/
+# from the release zip, not part of the source
+*.dll
+!wr_bakefast.dll
+*.exe
+box_test/
+# Python and backups
+__pycache__/
+*.pyc
+*.pre_*
+*.bak
+# crash files
+*.dmp
+*.log
+crash_*.txt
+# never upload game files
+*.lg
+*.tpl
+*.pct
+*.wrs
