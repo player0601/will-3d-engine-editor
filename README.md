@@ -42,13 +42,7 @@ The **Help** menu has all the keys and longer guides.
 
 ## From the source
 
-The release zip has three extra files that are not in the repository:
-
-- `wr_bakefast.dll` makes light baking fast. Without it, baking still works, only slowly. To build it (64-bit GCC):
-
-  ```sh
-  gcc -O3 -ffp-contract=off -std=c11 -shared -static -s -o wr_bakefast.dll wr_bakefast.c
-  ```
+The release zip has two extra files that are not in the repository:
 
 - `box_test\WillRock_game.exe` is what F5 starts: the rebuilt game from the
   [Will Rock source reconstruction](https://github.com/player0601/WillRock-Reconstruction).
