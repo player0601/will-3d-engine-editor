@@ -28,7 +28,7 @@ starts new ones, bakes the light and starts the level in the game with one key.
 4. Double-click `run_editor.bat`.
 5. The first time: **Game > Set game folder...** and choose the Will Rock folder.
 
-If something goes wrong, see the end of [readme.txt](readme.txt).
+If something goes wrong, see the end of [alsoreadme.txt](alsoreadme.txt).
 
 ## Your first change
 
