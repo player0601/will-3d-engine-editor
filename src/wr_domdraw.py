@@ -141,7 +141,8 @@ class DomainDrawMixin(object):
         st = self.stamp
         w = st.what.get("win") if isinstance(st, Outline) else None
         if w is None:
-            for w in (self._draw_win, getattr(self, "_liquid_win", None), getattr(self, "_cut_win", None)):
+            for w in (self._draw_win, getattr(self, "_liquid_win", None), getattr(self, "_cut_win", None),
+                      getattr(self, "_runway_win", None)):
                 if w is not None and w.winfo_exists():
                     w.tell(None if st is None else st if w is self._draw_win else None)
             return

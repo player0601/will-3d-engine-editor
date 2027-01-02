@@ -21,7 +21,7 @@ class Spec(object):
         name="", source="", texture="", rate=0.0, rate_curve=None,
         life=1.0, life_spread=0.0, pool=0,
         size=5.0, size_spread=0.0, size_curve=None, aspect=1.0,
-        color=(1.0, 1.0, 1.0), alpha=127.0, alpha_curve=None,
+        color=(1.0, 1.0, 1.0), color_curve=None, alpha=127.0, alpha_curve=None,
         additive=False, rotate=False, angle=0.0, angle_spread=0.0,
         spin=0.0, spin_spread=0.0, texscale=(1.0, 0.0, 1.0, 0.0),
         flip=None, speed=0.0, speed_spread=0.0, cone=0.0,
@@ -358,7 +358,7 @@ class Emitter(object):
     __slots__ = ("spec", "tris", "areas", "total", "normals", "pos", "dir",
                  "vel", "seed", "phase", "frames", "dur", "cycle", "window",
                  "cs", "kill_y", "name", "texture", "additive", "fallback",
-                 "draw_spec", "_memo", "_memo_key")
+                 "draw_spec", "_memo", "_memo_key", "blocks")
 
     def __init__(self, spec, tris=None, pos=None, dir=(0.0, 1.0, 0.0),
                  vel=(0.0, 0.0, 0.0), seed=0, phase=0.0, cs=None,
@@ -385,6 +385,7 @@ class Emitter(object):
         self.tris, self.areas, self.normals, self.total = [], [], [], 0.0
         self._memo = {}
         self._memo_key = None
+        self.blocks = None
         if tris:
             self._set_tris(tris)
 
@@ -571,14 +572,15 @@ def _dyn(e, sp, st, age):
     q.vel = vel
     q.hw = size
     q.hh = size * sp.aspect
-    q.r, q.g, q.b = sp.color
+    q.r, q.g, q.b = [curve([(u, c[i]) for u, c in sp.color_curve], x) for i in range(3)] \
+        if sp.color_curve else sp.color
     q.a = max(0.0, min(255.0, al)) / 255.0
     q.angle = ang + spin * age
     q.su, q.sv = su, sv
     q.frame = 0
     if sp.flip:
         n = max(1, sp.flip[0] * sp.flip[1])
-        q.frame = int(x * n + fr * n) % n
+        q.frame = int(x * n * (sp.flip[2] if len(sp.flip) > 2 else 1.0) + (0.0 if len(sp.flip) > 2 else fr * n)) % n
     return q, pos, vel
 
 
@@ -797,13 +799,14 @@ def child_table(e, t, budget=None):
     return _table(e, child, rows)
 
 
-def _table(e, sp, rows):
+def _table(e, sp, rows, which=False):
     import numpy as np
-    if not rows:
+    if not len(rows):
         return None
     a = np.array(rows, dtype=np.float64)
     age, life = a[:, 13], a[:, 6]
-    a = a[(age >= 0.0) & (age < life)]
+    at = np.flatnonzero((age >= 0.0) & (age < life))
+    a = a[at]
     if not len(a):
         return None
     age = a[:, 13:14]
@@ -818,7 +821,7 @@ def _table(e, sp, rows):
         vel = (v0 - gk) * x + gk
     if e.kill_y is not None:
         ok = pos[:, 1] >= e.kill_y
-        a, pos, vel, age = a[ok], pos[ok], vel[ok], age[ok]
+        a, pos, vel, age, at = a[ok], pos[ok], vel[ok], age[ok], at[ok]
         if not len(a):
             return None
     x = age[:, 0] / a[:, 6]
@@ -827,17 +830,21 @@ def _table(e, sp, rows):
     frame = np.zeros(len(a))
     if sp.flip:
         m = max(1, sp.flip[0] * sp.flip[1])
-        frame = np.floor(x * m + a[:, 12] * m) % m
+        frame = np.floor(x * m * sp.flip[2] if len(sp.flip) > 2 else x * m + a[:, 12] * m) % m
     out = np.empty((len(a), 13))
     out[:, 0:3] = pos
     out[:, 3] = size
     out[:, 4] = size * sp.aspect
     out[:, 5] = a[:, 8] + a[:, 9] * age[:, 0]
     out[:, 6:8] = a[:, 10:12]
-    out[:, 8:11] = sp.color
+    if sp.color_curve:
+        for i in range(3):
+            out[:, 8 + i] = _curve_many([(u, c[i]) for u, c in sp.color_curve], x)
+    else:
+        out[:, 8:11] = sp.color
     out[:, 11] = np.clip(al, 0.0, 255.0) / 255.0
     out[:, 12] = frame
-    return out, vel
+    return (out, vel, at) if which else (out, vel)
 
 
 def landing(pos, dir, speed, g, floor_y):

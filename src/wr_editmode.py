@@ -522,11 +522,11 @@ def vp_modal_start(vp, kind, targets, axis_vec=None, created=False, label="", af
     vp._modal = dict(kind=kind, targets=targets, pivot=pivot, start=m, axis=axis,
                      axis_vec=axis_vec, created=created, label=label, after=after,
                      fine=False, snap=False, amount=None, moved=False, begin=begin,
-                     anchor=targets.grid_anchor(), rest=None, frame=targets.frame())
+                     off=(0.0, 0.0, 0.0), rest=None, frame=targets.frame())
     vp._modal["flat"] = targets.flat(vp._modal["frame"]) if vp._modal["frame"] else []
     rest = None if vp._modal["frame"] and kind == "scale" else pose_snap(vp.app, [it["obj"] for it in targets.items], kind)
     if rest is not None:
-        vp._modal["anchor"], vp._modal["rest"] = GF.into(vp.app, rest[0]), rest[1]
+        vp._modal["off"], vp._modal["rest"] = GF.into(vp.app, rest[0]), rest[1]
     if not quiet:
         vp.app.log("%s: move the mouse, X / Y / Z to lock an axis, click or Enter = OK, "
                    "right click or Esc = cancel" % label.capitalize())
@@ -568,6 +568,28 @@ def _rot_step(vp, md):
     return rs
 
 
+def px_size(vp, at):
+    away = _sub(at, vp.cam.eye())
+    return 2.0 * math.sqrt(_dot(away, away)) * math.tan(math.radians(vp.cam.fov) * 0.5) / max(1, vp.winfo_height())
+
+
+def _along_handle(vp, md, ps, mx, my):
+    sx, sy = md["start"]
+    d = md["frame"][md["axis"]] if md.get("frame") else tuple(1.0 if i == md["axis"] else 0.0 for i in range(3))
+    piv = md["pivot"]
+    far = math.sqrt(_dot(_sub(piv, vp.cam.eye()), _sub(piv, vp.cam.eye()))) * 0.1 or 1.0
+    ts = _screen(vp, tuple(piv[i] + d[i] * far for i in range(3)))
+    ux, uy = (ts[0] - ps[0], ts[1] - ps[1]) if ts else (0.0, 0.0)
+    l = math.hypot(ux, uy)
+    px = px_size(vp, piv)
+    if l < 2.0:
+        by = (mx - sx) - (my - sy)
+        return by * 0.01, by * px
+    ux, uy = ux / l, uy / l
+    by = (mx - sx) * ux + (my - sy) * uy
+    return by / max(40.0, (sx - ps[0]) * ux + (sy - ps[1]) * uy), by * min(far / l, px * 4.0)
+
+
 def _size_along(md, axis):
     pts = []
     for it in md["targets"].items:
@@ -606,11 +628,7 @@ def vp_modal_motion(vp, mx, my):
             t = (((mx - sx) * dx + (my - sy) * dy) / l2 * ref * k) if l2 > 1e-6 else 0.0
             if _grid_on(vp, md):
                 step = _snap_step(vp)
-                if md["axis"] is not None:
-                    lo = md["anchor"][md["axis"]]
-                    t = round((lo + t) / step) * step - lo
-                else:
-                    t = round(t / step) * step
+                t = GF.whole(t, step, md["off"][md["axis"]] if md["axis"] is not None else 0.0)
             amt = tuple(av[i] * t for i in range(3))
             md["amount"] = "%.3f along %s" % (t, "XYZ"[md["axis"]] if md["axis"] is not None else "the normal")
         else:
@@ -622,25 +640,32 @@ def vp_modal_motion(vp, mx, my):
             amt = tuple(right[i] * ddx - up[i] * ddy for i in range(3))
             if _grid_on(vp, md):
                 step = _snap_step(vp)
-                amt = GF.snap_move(vp.app, md["anchor"], amt, step)
+                amt = GF.whole_steps(vp.app, amt, step, off=md["off"])
             md["amount"] = "%.2f %.2f %.2f" % amt
         tg.apply("move", pivot, amt)
     elif kind == "scale":
+        px = px_size(vp, pivot) * k
         d0 = math.hypot(sx - ps[0], sy - ps[1]) or 1.0
         d1 = math.hypot(mx - ps[0], my - ps[1])
         f = 1.0 + (d1 / d0 - 1.0) * k
+        reach = (d1 - d0) * px
+        if (md.get("handle") or (None,))[0] == "uniform":
+            f = max(0.05, 1.0 + ((mx - sx) - (my - sy)) * 0.01 * k)
+            reach = ((mx - sx) - (my - sy)) * px
+        elif (md.get("handle") or (None,))[0] == "axis" and md["axis"] is not None:
+            by, reach = _along_handle(vp, md, ps, mx, my)
+            f, reach = max(0.05, 1.0 + by * k), reach * k
         if _grid_on(vp, md):
             step = _snap_step(vp)
             size = _size_along(md, md["axis"])
             if md["rest"] and size > 1e-9:
                 r = md["rest"][md["axis"]] if md["axis"] is not None else max(md["rest"])
-                target = r + round((size * f - r) / step) * step
+                target = r + round((size + 2.0 * reach - r) / step) * step
                 while target < r * 0.05:
                     target += step
                 f = target / size
-            elif size > 1e-9 and size >= step:
-                target = round(size * f / step) * step
-                f = target / size if target >= step * 0.5 else step / size
+            else:
+                f = GF.scale_steps(size, f, step, reach)
         md["amount"] = "x%.3f" % f
         tg.apply("scale", pivot, f, axis=md["axis"], frame=md["frame"])
     elif kind == "rotate":

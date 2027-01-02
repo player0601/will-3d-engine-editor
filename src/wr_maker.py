@@ -583,6 +583,7 @@ class MakerWindow(tk.Toplevel):
                 self.list.insert(top, "end", iid=key, text=label)
         self.list.bind("<<TreeviewSelect>>", lambda _e: None if self.list.selection() == (self.kind,) else self.pick())
         ttk.Button(left, text="Water or lava…", command=app.liquid_dialog).pack(fill="x", pady=(6, 0))
+        ttk.Button(left, text="Particles…", command=app.particle_dialog).pack(fill="x", pady=(6, 0))
         ttk.Button(left, text="More parts from the levels…", command=app.parts_dialog).pack(fill="x", pady=(6, 0))
         self.side = ttk.Frame(f, width=400, height=500)
         self.side.grid(row=0, column=1, sticky="n", padx=(12, 0))
@@ -1025,6 +1026,19 @@ class MakerMixin(object):
         if w is not None and w.winfo_exists():
             w.destroy()
         w = self._connect_win = ConnectWindow(self, src)
+        return w
+
+    def messages_dialog(self):
+        import wr_ownmsg
+        self._messages = wr_ownmsg.MessageWindow(self)
+        return self._messages
+
+    def texts_dialog(self):
+        import wr_ownmsg
+        w = getattr(self, "_texts_win", None)
+        if w is not None and w.winfo_exists():
+            w.destroy()
+        w = self._texts_win = wr_ownmsg.TextsWindow(self)
         return w
 
     def wave_dialog(self):

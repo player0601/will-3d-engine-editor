@@ -4,6 +4,58 @@ from tkinter import ttk
 
 WHATS_NEW = """WHAT'S NEW
 ----------------------------------------------------------------------------
+GRID SNAP
+  A drag now always moves by whole steps from where the thing is. It used to pull the lowest corner
+             onto the grid, so a part that was not on the grid slipped out of its place. The same for
+             resizing. Scale keeps the middle in place and moves both sides by one step. White square:
+             right or up = bigger, left or down = smaller. Numbers typed in the side panel are no longer rounded to the grid
+  Ctrl+'     To grid puts the selection on the grid when you want that
+
+RUNNING LIGHTS
+  Actors > Running lights: a light that jumps from lamp to lamp and flashes at each one. Press the
+             button, click where the lamps go on floors, walls or ceilings, then Enter. Click a lamp
+             and then its new place to move it, Backspace takes the last one back, Esc cancels
+             Colour, speed, brightness, glow, extra lamps between, there and back, rounded corners.
+             It runs in the 3D view as in the game. It is always on, scripts cannot stop it, and the
+             game shows the glow of 10 at once
+
+PARTICLES
+  Actors > Particles: smoke, steam, fire, gas, sparks, torch fire and water. Pick one, set its
+             direction and if it comes in puffs, then click in the 3D view. You see it live before
+             and after placing. Click one in the list to change it. Gas can rise from a whole object.
+             Colour, size and speed of smoke, steam, fire, gas and sparks are fixed in the game
+
+LIGHTS AND SPEED
+  Lights     clicking a light no longer changes how a baked level looks. Markers on the same spot:
+             click again for the next one
+  Shift+L    Preview level lights shows all lights on every wall, close to a bake without shadows
+  Speed      effects outside the view cost nothing now, big levels with everything on run faster
+
+AUTOSAVE, PLAY FROM HERE, MODEL CHECK, HIDE, CAMERA VIEWS
+  Autosave   every 3 minutes a copy of unsaved work goes to the autosave folder of the editor, the
+             newest 5 of each level. Your level file is never touched. If the editor did not close
+             properly, it offers the copy next time. File > Open an autosaved copy. The time is in
+             Tools > Preferences, 0 turns it off
+  F6         Play from here: starts the game where the camera is, with enemies and scripts on
+  F4         in the game marks what you look at. When you close the game the editor lists the marks:
+             click one and it is selected, with the camera where you stood
+  Playtest options (Shift+F5) now work in the rebuilt game: see what you look at (object, face,
+             texture, solid or not, invisible walls in front), domains, scripts, collision, enemies
+  Class box  suggests 16 more classes: blade traps, waterfalls, smoke, steam, portals...
+  Ctrl+H     hides the selection, Shift+H shows only the selection, Alt+H shows everything again.
+             Hidden things cannot be clicked, but they are still in the level and get saved
+  Ctrl+`     Camera views. Ctrl+Shift+1 to 4 keep a view, Ctrl+1 to 4 go there, more in the window
+  Tools > Check models (.tpl) finds faults that crash the game, such as bone weights that do not fit
+             the points. Validate level (F8) looks at the models the level uses, too
+
+SAFER SAVING, MORE UNDO
+  Saving writes a new file first, so a full disk or a crash cannot ruin the old level
+  New and Open ask to save, and count keys and scripts you have not applied yet
+  Undo now covers music, the cutscene camera, baking, Add mesh box, Add texture and the size and
+  facing buttons of actors
+  If something goes wrong it is written to wr_lgedit_errors.txt in the editor folder
+  Showing all ranges and links is about 12 times faster
+
 PROJECTS - one folder per level
   File > Level projects. Each level gets a folder in the mods folder of the game (the editor makes
   it), with its textures, lightmaps and sounds inside. Everything you make goes there by itself.
@@ -245,8 +297,8 @@ OBJECTS
   handles turns them off. Frame selection moved to "." (period).
   Stretching a rotated object follows its own sides, so it keeps its shape. A flat
   plane has no handle for its thickness. Untick Own axes in the toolbar to stretch
-  along the world's X / Y / Z instead, which slants it. With snap on, a tilted object
-  moves in whole steps from where it is, so copies stay lined up with the original.
+  along the world's X / Y / Z instead, which slants it. With snap on, everything
+  moves in whole steps from where it is, so parts and copies stay lined up.
   W A S D fly without the right mouse button (not in edit mode, not with Ctrl/Alt).
 
 GEOMETRY MENU
@@ -584,6 +636,74 @@ HOW TO: MAKE A TRIGGER VOLUME (MESSAGE, MUSIC, UNLOCK ANYTHING)
   Script box Insert template > one of the "Trigger / ..." entries. isActOnce = Yes fires
   once. objName_1 .. objName_8 send the same cmd to more targets; [ON_ACTIVATE_1] sends
   a different one. Actors > Links: who targets whom shows every connection in the level.
+
+HOW TO: PLAY AN ACTOR'S ANIMATION WHEN YOU WALK IN (&DOM_ACT)
+----------------------------------------------------------------------------
+  For LPTA actors of the class dynamic. The quick way:
+  1. Add > Add domain trigger, kind "Action / script trigger" (&dom_action). Put it where the
+     player walks.
+  2. Select the domain, Actors > Connect what is selected (what it starts)...
+     When = the player walks in, Works on = your actor, What it does = plays <animation>. Connect.
+  By hand, in the domain's Script box:
+     [DOM_ACTION]
+     isActive = Yes
+     isActOnce = Yes
+
+     [ON_ACTIVATE]
+     objName = "Actor_statue"
+     cmd = "START"
+     s1_name = "MOVE"
+     b1_isLoop = No
+     delay = 0
+
+     isActOnce   Yes = works once, No = every time you walk in
+     objName     the actor's anchor name, not the name of a part
+     s1_name     the animation (sequence) name
+     b1_isLoop   Yes = repeats. Left out = plays once
+     delay       seconds to wait first
+  And in the actor's own Script box, so that it waits for you (Connect writes this by itself):
+     [DYNAMIC]
+     isStartAnim = No
+  Without that line its first animation runs from the level start.
+  More:
+  - Play another one afterwards: add [ON_ACTIVATE_1] with the same objName, the next s1_name and
+    delay = the length of the first. Or put [ON_COMPLETE] with START in the actor's script: it
+    runs when an animation that plays once has ended.
+  - When the player leaves: the same lines under [ON_DEACTIVATE], with isActOnce = No.
+  - cmd = "STOP" stops it where it is. cmd = "TOGGLE" stops it, and goes on when used again.
+  - The sequence names are in the Keyframe editor (raw tracks), list Sequences.
+  Nothing happens? The sequence name is wrong (the game says nothing), objName names a part, the
+  domain has already worked once, or the actor is not dynamic. Other classes do not play a named
+  sequence: door wants OPEN / CLOSE, button wants PUSH / POP, sob_blade wants TOGGLE, and enemies
+  choose their own.
+
+HOW TO: PLAY A SOUND WHEN AN ACTOR STARTS TO MOVE
+----------------------------------------------------------------------------
+  A sound domain (&dom_snd) cannot be locked: nmbLocks does nothing, it plays as soon as the
+  player is inside. Give the sound to the dynamic actor instead, in its Script box:
+     [SOUND_CHN]
+     minDist = 15
+     maxDist = 55
+
+     [SOUND]
+     name = "my_sound"
+     action = "START"
+     isInfLoop = No
+     isDisable3D = Yes
+  It plays when the actor is started, after the delay of the START, and plays to its end.
+  action can also be STOP, COMPLETE, LOCK or UNLOCK.
+  animSeq = "MOVE" instead of action plays it with that animation and cuts it off when the
+  animation ends. isDisable3D = Yes sounds the same everywhere.
+
+HOW TO: TURN A .TPL MODEL INTO OBJECTS YOU CAN EDIT
+----------------------------------------------------------------------------
+  Select the model in the level, then Actors > Turn an LPTA actor or .tpl model into objects, or the
+  Turn into objects button under its animations.
+  Pose: how it stands now, or any of its animations and how far into it.
+  Make: one object per part (easier to edit) or one object. A very big model still becomes a few
+  objects, because the game draws only 5000 corners per object.
+  Its textures are added to the level's texture list. The .tpl file is not changed.
+  The result is normal scenery: it no longer moves or acts. If the level has a lightmap, bake it again.
 
 HOW TO: MAKE A TELEPORT OR LEVEL EXIT
 ----------------------------------------------------------------------------

@@ -67,8 +67,13 @@ def class_names(doc):
             out.add(c)
     try:
         import wr_sfxclasses as SC
-        for c in getattr(SC, "CLASSES", {}) or {}:
-            out.add(c)
+        out.update(SC.known_classes())
+    except Exception:
+        pass
+    try:
+        import wr_authoring as AU
+        for k in ("classes", "enemies"):
+            out.update(e[0] for e in AU.CATALOG.get(k, ()))
     except Exception:
         pass
     return out

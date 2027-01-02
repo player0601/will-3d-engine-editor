@@ -65,7 +65,27 @@ def snap_point(app, p, step, axes=(0, 1, 2)):
     return to_world(app, g)
 
 
-def snap_move(app, anchor, amount, step, axes=(0, 1, 2)):
+def whole(v, step, off=0.0):
+    return round((off + v) / step) * step - off if step > 0 else v
+
+
+def whole_steps(app, amount, step, axes=(0, 1, 2), off=ZERO):
+    g = list(into(app, amount))
+    for k in axes:
+        g[k] = whole(g[k], step, off[k])
+    return out(app, g)
+
+
+def scale_steps(size, factor, step, reach):
+    if step <= 0 or size <= 1e-9:
+        return factor
+    target = size + 2.0 * whole(reach, step)
+    while target < size * 0.05:
+        target += 2.0 * step
+    return target / size
+
+
+def onto_grid(app, anchor, amount, step, axes=(0, 1, 2)):
     g = list(into(app, amount))
     for k in axes:
         g[k] = round((anchor[k] + g[k]) / step) * step - anchor[k]
@@ -299,7 +319,7 @@ class GridFitMixin(object):
         if step > 0:
             X.prepared(tg)
             at = low(self, [v for e in solid for v in e.verts])
-            tg.apply("move", ZERO, snap_move(self, at, ZERO, step, (0, 2)))
+            tg.apply("move", ZERO, onto_grid(self, at, ZERO, step, (0, 2)))
         self._turn_done(tg)
         self.log("Straightened %d item(s): turned %.2f degrees%s." % (
             len(tg.items), by, ", lowest corner on the %g grid" % step if step > 0 else ""))

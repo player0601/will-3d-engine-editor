@@ -5,6 +5,8 @@ import numpy as np
 from wr_domtype import held as _held
 
 import wr_lgedit_core as core
+import wr_partsim as PS
+from wr_litview import LitView, gizmo_hits
 from wr_domdraw import rim as _rim
 
 G = {}
@@ -13,7 +15,7 @@ GL = None
 SKIP, OPAQUE, BLEND = 0, 1, 2
 NAMES = ("_emit_diffuse", "_emit_lightmap", "_emit_actor", "_alpha_masks", "_lm_masked_pass",
          "_objects_pass", "_domains_pass", "_snia_batch", "_light_batch", "_fog_batch",
-         "_liquid_gl", "_emit_detail", "_camera_path_gl", "_particles_draw", "_pick_near", "_pick_draw_object", "_depth_key")
+         "_liquid_gl", "_emit_detail", "_camera_path_gl", "_particles_draw", "_near_emitters", "_ext_visible", "_gizmo_hits", "_lit_on", "_lit_begin", "_lit_pass", "_pick_near", "_pick_draw_object", "_depth_key")
 
 _CROSS = np.array(((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)), dtype=np.float64)
 
@@ -220,7 +222,7 @@ def _stamp(o):
             v[0] if v else None, v[-1] if v else None, t[0] if t else None, t[-1] if t else None, len(t))
 
 
-class FastDraw(object):
+class FastDraw(LitView):
 
     def _geo(self, o):
         g = getattr(self, "_geo_last", None)
@@ -756,6 +758,8 @@ class FastDraw(object):
         else:
             w.vis = np.ones(len(w.ents), dtype=bool)
         self._vis_off = frozenset()
+        if getattr(self.app, "hidden_count", 0):
+            w.vis &= np.fromiter((not getattr(o, "hidden", False) for o in doc.objects), dtype=bool, count=len(w.vis))
         if getattr(self.app, "vis_preview", False):
             got = self.app.vis_drawn(eye)
             if got is not None and len(got[0]) == len(w.vis):
@@ -1042,17 +1046,7 @@ class FastDraw(object):
         got = cache.get(id(e))
         if got is None or got[0] is not e or got[1] != t or got[2] != budget:
             dsp = getattr(e, "draw_spec", None) or e.spec
-            if e.spec.child is None:
-                tab = SP.particle_table(e, t, budget)
-            elif e.spec.invisible:
-                tab = SP.child_table(e, t, budget)
-            else:
-                ps = SP.particles(e, t, budget=budget)
-                tab = None
-                if ps:
-                    tab = (np.array([(q.x, q.y, q.z, q.hw, q.hh, q.angle, q.su, q.sv, q.r, q.g, q.b, q.a, q.frame)
-                                     for q in ps], dtype=np.float64),
-                           np.array([q.vel or (0.0, 0.0, 0.0) for q in ps]) if dsp.streak else None)
+            tab = PS.table(e, t, budget)
             got = cache[id(e)] = (e, t, budget, self._particle_prep(tab, dsp, e.cs) if tab else None)
         d = got[3]
         if d is None:
@@ -1081,6 +1075,60 @@ class FastDraw(object):
         _coloured(GL.GL_QUADS, v.reshape(-1, 3), col)
         GL.glDisableClientState(GL.GL_TEXTURE_COORD_ARRAY)
         return d["n"]
+
+    def _near_emitters(self, ems, eye, reach):
+        pos = [e.pos for e in ems]
+        tris = [e.tris for e in ems]
+        got = getattr(self, "_em_box", None)
+        if got is None or got[0] != ems or got[1] != pos or len(got[2]) != len(tris) or any(
+                a is not b for a, b in zip(got[2], tris)):
+            box = [PS.bounds(e) for e in ems]
+            got = self._em_box = (list(ems), pos, tris, np.array([b[0] for b in box]), np.array([b[1] for b in box]),
+                                  np.array([e.anchor() for e in ems], dtype=np.float64))
+        d = np.zeros(len(ems))
+        on = np.ones(len(ems), dtype=bool)
+        if eye is not None:
+            d = np.sqrt(((got[5] - np.array(eye)) ** 2).sum(axis=1))
+            on = d <= reach
+        if self.frustum_cull and self._frustum is not None:
+            on &= seen(got[3], got[4], self._frustum)
+        rows = np.flatnonzero(on)
+        rows = rows[np.argsort(d[rows], kind="stable")]
+        return [(float(d[i]), ems[i]) for i in rows]
+
+    _geo_class = Geo
+
+    def _seen_boxes(self, lo, hi, frustum):
+        return seen(lo, hi, frustum)
+
+    def _gizmo_hits(self, items, sx, sy):
+        return gizmo_hits(self, items, sx, sy, self.GIZMO_PICK_PX + 2)
+
+    def _ext_visible(self, got):
+        vs = [am.verts for am in got]
+        c = getattr(self, "_ext_box", None)
+        if c is None or c[0] is not got or len(c[1]) != len(vs) or any(a is not b for a, b in zip(c[1], vs)):
+            lo, hi = np.full((len(got), 3), -1e9), np.full((len(got), 3), 1e9)
+            for i, am in enumerate(got):
+                a, b = self._bbox_cached(am)
+                if a is None:
+                    continue
+                bb = getattr(am, "billboard", None)
+                if bb:
+                    a, b = np.array(a), np.array(b)
+                    m, h = (a + b) * 0.5, (b - a) * 0.5
+                    flat = bb == G["RT_BB_Y_ONLY"]
+                    r = math.sqrt(h[0] * h[0] + h[2] * h[2] + (0.0 if flat else h[1] * h[1]))
+                    h = np.array((r, h[1] if flat else r, r))
+                    a, b = m - h, m + h
+                lo[i], hi[i] = a, b
+            has = np.fromiter((bool(am.faces) for am in got), dtype=bool, count=len(got))
+            c = self._ext_box = (got, vs, lo - self.CULL_MARGIN, hi + self.CULL_MARGIN, has)
+        on = c[4]
+        if self.frustum_cull and self._frustum is not None:
+            on = on & seen(c[2], c[3], self._frustum)
+        self._culled += int((c[4] & ~on).sum())
+        return [got[i] for i in np.flatnonzero(on)]
 
     def _particle_prep(self, tab, dsp, cs):
         a, vel = tab
@@ -1159,10 +1207,10 @@ def same_geometry(o):
 def install(view, env, gl):
     global GL
     G.clear()
-    G.update({k: env[k] for k in ("_hex_rgb", "_norm", "_cross", "_script_height", "_domain_colour", "THEME")})
+    G.update({k: env[k] for k in ("RT_BB_Y_ONLY", "_hex_rgb", "_norm", "_cross", "_script_height", "_domain_colour", "THEME")})
     GL = gl
     view._slow = {k: view.__dict__.get(k) for k in NAMES}
-    for k, v in FastDraw.__dict__.items():
+    for k, v in list(LitView.__dict__.items()) + list(FastDraw.__dict__.items()):
         if not k.startswith("__"):
             setattr(view, k, v)
 

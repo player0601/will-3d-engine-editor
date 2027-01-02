@@ -445,6 +445,11 @@ class ProjectMixin(object):
         if not game:
             messagebox.showinfo("Level projects", "Set the game folder first (Game > Set game folder).")
             return None
+        try:
+            import wr_ownmsg
+            wr_ownmsg.refresh(folder, wr_ownmsg.game_file(self))
+        except (OSError, ValueError) as ex:
+            self.log("  ! own messages: %s" % ex)
         files = game_files(folder)
         if level:
             lv = level_of(folder)

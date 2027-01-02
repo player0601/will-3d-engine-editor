@@ -4,6 +4,7 @@ from tkinter import ttk, messagebox
 
 import wr_ease as EZ
 import wr_kfpose as KP
+import wr_seqbar as SB
 
 HELP = (
     "1  Pick the actor, then click one of its parts in the viewport (or in the list).\n"
@@ -17,7 +18,10 @@ HELP = (
     "and then jumps). 'From this key on' changes it for one key only.\n"
     "Snap: keys land on whole frames, and the pose you key is rounded to the move and turn\n"
     "steps you pick. Ctrl while dragging a key turns snapping off.\n"
-    "Sequences ▾ > Make from my keys names the motion for the game (OPEN/CLOSE for a door).\n"
+    "Sequences (left): click one to see and play only its frames. Type its name, frames and seconds,\n"
+    "or drag its bar on the timeline: the ends stretch it, the middle moves it. Click the same bar\n"
+    "first to select it. New starts one after your last key. All keys shows everything again.\n"
+    "Sequences > More > Make from my keys makes the names the game wants (OPEN/CLOSE for a door).\n"
     "Your keys are kept next to the level in <level>.lpta.json.")
 
 
@@ -61,6 +65,15 @@ class _Provider(object):
     def select(self, track, i):
         pass
 
+    def sequences(self):
+        return (self.w.rig.anim.sequences if self.w.rig else []), self.w.cur_seq()
+
+    def pick_sequence(self, s):
+        self.w.pick_seq(s)
+
+    def move_sequence(self, s, a, b):
+        self.w.seq_changed(self.w.seqp.ranged(s, a, b))
+
 
 class PoseWindow(object):
 
@@ -71,6 +84,7 @@ class PoseWindow(object):
         self.app = app
         self.rigs = {}
         self.rig = None
+        self.seq = None
         self.part_ni = None
         self.row = 0
         self.frame = 0.0
@@ -82,13 +96,13 @@ class PoseWindow(object):
         w = self.win = tk.Toplevel(app.root)
         w.title("Animate parts - pose & key")
         w.configure(bg=THEME["bg_panel"])
-        w.geometry("%dx620" % min(1180, w.winfo_screenwidth() - 40))
-        w.minsize(820, 480)
+        w.geometry("%dx%d" % (min(1240, w.winfo_screenwidth() - 40), min(680, w.winfo_screenheight() - 90)))
+        w.minsize(980, 560)
         w.transient(app.root)
         w.protocol("WM_DELETE_WINDOW", self.close)
         for seq in ("<KeyPress-k>", "<KeyPress-K>"):
             w.bind(seq, lambda e: self._key_event(e))
-        w.bind("<space>", lambda _e: self.toggle_play())
+        w.bind("<space>", lambda e: None if isinstance(e.widget, tk.Entry) else self.toggle_play())
 
         def menu_button(parent, text, items):
             mb = ttk.Menubutton(parent, text=text)
@@ -136,11 +150,19 @@ class PoseWindow(object):
         self.parts_lb = tk.Listbox(left, width=28, height=12, bg=THEME["bg_field"], fg=THEME["fg_text"],
                                    selectbackground=THEME["accent"], exportselection=False,
                                    font=THEME["font_small"])
-        self.parts_lb.pack(fill="y", expand=True)
+        self.parts_lb.pack(fill="both", expand=True)
         self.parts_lb.bind("<<ListboxSelect>>", lambda _e: self.pick_part_from_list())
         self.autokey_v = tk.BooleanVar(value=False)
         ttk.Checkbutton(left, text="Auto-key after each move", variable=self.autokey_v,
                         command=self.autokey_toggle).pack(anchor="w", pady=(6, 0))
+        self.seqp = SB.SequencePanel(left, self, THEME, lambda m: menu_button(m, "More ▾", [
+            ("Make from my keys", self.make_sequences),
+            ("Show all of it on the timeline", lambda: self.pick_seq(self.cur_seq())),
+            ("Action frame…", self.edit_seq),
+            None,
+            ("Match to sound…", lambda: self.app.sound_sync_dialog(self.rig.name) if self.rig else None),
+        ]))
+        self.seqp.pack(fill="x", side="bottom")
 
         right = ttk.Frame(mid)
         right.pack(side="left", fill="both", expand=True)
@@ -168,11 +190,6 @@ class PoseWindow(object):
         self.step_v = tk.StringVar(value="10")
         tk.Entry(b1, textvariable=self.step_v, width=4, bg=THEME["bg_field"], fg=THEME["fg_text"],
                  insertbackground=THEME["fg_text"]).pack(side="left", padx=(4, 8))
-        ttk.Label(b1, text="Play").pack(side="left")
-        self.seq_v = tk.StringVar(value="(all keys)")
-        self.seq_cb = ttk.Combobox(b1, textvariable=self.seq_v, state="readonly", width=12)
-        self.seq_cb.pack(side="left", padx=(4, 0))
-        self.seq_cb.bind("<<ComboboxSelected>>", lambda _e: self.goto(self.play_range()[0]))
         self.sound_v = tk.BooleanVar(value=True)
         ttk.Checkbutton(b1, text="Sound", variable=self.sound_v).pack(side="left", padx=(6, 0))
 
@@ -207,14 +224,6 @@ class PoseWindow(object):
             ("What does this class need?…", self.class_guide),
             ("Raw tracks (old editor)…", self.raw_editor),
         ]).pack(side="left", padx=(0, 4))
-        menu_button(b2, "Sequences ▾", [
-            ("Make from my keys", self.make_sequences),
-            ("Add…", self.add_seq), ("Edit…", self.edit_seq), ("Delete…", self.del_seq),
-            None,
-            ("Match to sound…", lambda: self.app.sound_sync_dialog(self.rig.name) if self.rig else None),
-        ]).pack(side="left", padx=(0, 4))
-        self.seq_lbl = ttk.Label(b2, text="", foreground=THEME["fg_dim"], font=THEME["font_small"])
-        self.seq_lbl.pack(side="left", padx=4)
 
         bar = ttk.Frame(w)
         bar.pack(fill="x", padx=8, pady=6)
@@ -226,7 +235,7 @@ class PoseWindow(object):
         b2.pack_configure(side="bottom", before=self.curve)
         b1.pack_configure(side="bottom", before=b2)
         self.opts.pack_configure(side="bottom", before=self.curve)
-        self.parts_lb.config(height=6)
+        self.parts_lb.config(height=3)
 
         app.pose_key_hook = self.key_from_main
         self.fill_actors()
@@ -289,6 +298,10 @@ class PoseWindow(object):
             if id(am) not in self.saved:
                 self.saved[id(am)] = (am, list(am.verts), bool(getattr(am, "edited", False)))
         self.rigs[name] = r
+        r.mended = [s for s in r.anim.sequences if abs(s.span - abs(s.end - s.start)) > 0.5]
+        for s in r.mended:
+            s.span = abs(s.end - s.start)
+            r.dirty = True
         return r
 
     def pick_actor(self, name):
@@ -303,6 +316,9 @@ class PoseWindow(object):
         self.fill_seqs()
         self.frame_all()
         self.goto(lo)
+        if self.rig.mended:
+            self.log("Mended %s: it ran past its last frame and started over. Apply to level, then save."
+                     % ", ".join(s.name for s in self.rig.mended))
         if warn:
             self.log("Note: %s has unsaved shape edits - save the level first so keys measure the new shape."
                      % ", ".join(warn[:3]))
@@ -955,21 +971,31 @@ class PoseWindow(object):
             self.goto(nxt[0] if nxt else ks[-1])
 
     def fill_seqs(self):
-        seqs = self.rig.anim.sequences if self.rig else []
-        names = ["(all keys)"] + ["%s%s" % (s.name, " ◀" if s.reversed else "") for s in seqs]
-        self.seq_cb.config(values=names)
-        if self.seq_v.get() not in names:
-            self.seq_v.set(names[0])
-        self.seq_lbl.config(text="   ".join("%s %g→%g %.0fms" % (s.name, s.start, s.end, s.duration_ms)
-                                            for s in seqs) or "none - the game plays nothing until there is one")
+        if self.cur_seq() is None:
+            self.seq = None
+        self.seqp.fill()
 
     def cur_seq(self):
-        v = self.seq_v.get().replace(" ◀", "")
-        for s in (self.rig.anim.sequences if self.rig else []):
-            if s.name == v:
-                return s
-        return None
+        return next((s for s in (self.rig.anim.sequences if self.rig else []) if s is self.seq), None)
 
+    def pick_seq(self, s):
+        self.seqp.commit()
+        self.seq = s
+        self.seqp.fill()
+        self.frame_all()
+        if s is not None:
+            lo, hi = min(s.start, s.end), max(s.start, s.end)
+            pad = max(2.0, (hi - lo) * 0.12)
+            self.curve.f0, self.curve.f1 = lo - pad, hi + pad
+            self.frame_values()
+        self.goto(self.play_range()[0])
+
+    def seq_changed(self, said=""):
+        self.rig.dirty = True
+        self.seqp.fill()
+        self.changed()
+        if said:
+            self.log(said)
     def play_range(self):
         s = self.cur_seq()
         if s is not None:
@@ -1000,55 +1026,42 @@ class PoseWindow(object):
         self.fill_seqs()
         self.changed()
 
-    def _seq_form(self, title, s):
-        return self.app._form(title, [
-            ("name", "Name", "str", s.name if s else "OPEN", None),
-            ("start", "Start frame", "float", s.start if s else self.play_range()[0], None),
-            ("end", "End frame (below start = plays backwards)", "float", s.end if s else self.play_range()[1],
-             None),
-            ("ms", "Duration (ms)", "float", s.duration_ms if s else 1000.0, None),
-            ("act", "Action frame", "int", s.action_frame if s else 0, None)])
-
     def add_seq(self):
         if self.rig is None:
             return
-        r = self._seq_form("Add sequence", None)
-        if not r or not r["name"].strip():
-            return
-        self.rig.anim.add_sequence(r["name"].strip().upper(), r["start"], r["end"], r["ms"], r["act"])
-        self.rig.dirty = True
-        self.fill_seqs()
-        self.changed()
+        rows, r = self.rig.anim.sequences, self.rig.key_range()
+        lo, hi = r or (0.0, 30.0)
+        if rows:
+            lo = float(round(max([max(s.start, s.end) for s in rows] + ([r[1]] if r else [])) + 5))
+            hi = lo + 30.0
+        s = self.rig.anim.add_sequence(SB.free_name(rows), lo, hi, max(1.0, hi - lo) / 30.0 * 1000.0, 0)
+        self.pick_seq(s)
+        self.seq_changed("New sequence on frames %g to %g. Type its name, then key your poses between those frames."
+                         % (lo, hi))
+        self.seqp.e["name"].focus_set()
+        self.seqp.e["name"].selection_range(0, "end")
 
     def edit_seq(self):
         s = self.cur_seq()
         if s is None:
-            self.log("Pick the sequence in the play list first.")
+            self.log("Click a sequence in the list first.")
             return
-        r = self._seq_form("Edit sequence", s)
-        if not r:
-            return
-        s.name = r["name"].strip().upper() or s.name
-        s.start, s.end, s.duration_ms = float(r["start"]), float(r["end"]), float(r["ms"])
-        s.action_frame = int(r["act"])
-        s.span = abs(s.end - s.start)
-        self.rig.dirty = True
-        self.fill_seqs()
-        self.changed()
+        r = self.app._form("Action frame of %s" % s.name, [
+            ("act", "Action frame", "int", s.action_frame, None)])
+        if r:
+            s.action_frame = int(r["act"])
+            self.seq_changed()
 
     def del_seq(self):
         s = self.cur_seq()
         if s is None:
-            self.log("Pick the sequence in the play list first.")
+            self.log("Click a sequence in the list first.")
             return
-        if not messagebox.askyesno("Animate parts", "Delete sequence %s?" % s.name, parent=self.win):
+        if not messagebox.askyesno("Animate parts", "Delete sequence %s? Its keys stay." % s.name, parent=self.win):
             return
         self.rig.anim.remove_sequence(s.name)
-        self.rig.dirty = True
-        self.seq_v.set("(all keys)")
-        self.fill_seqs()
-        self.changed()
-
+        self.seq = None
+        self.seq_changed("Deleted %s." % s.name)
     def toggle_play(self):
         self.playing = not self.playing
         self.hush()
@@ -1123,6 +1136,7 @@ class PoseWindow(object):
             self.log("Could not open the old editor: %s" % ex)
 
     def apply(self):
+        self.seqp.commit()
         app = self.app
         doc = app.doc
         todo = [r for r in self.rigs.values() if r.dirty]

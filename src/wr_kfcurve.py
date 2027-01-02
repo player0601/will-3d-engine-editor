@@ -1,6 +1,8 @@
 
 import tkinter as tk
 
+import wr_seqbar as SB
+
 COMP_COLOURS = ("#ff5555", "#5dd55d", "#5588ff", "#dddddd")
 COMP_NAMES3 = ("X", "Y", "Z")
 COMP_NAMES4 = ("W", "X", "Y", "Z")
@@ -75,8 +77,16 @@ class CurveEditor(tk.Canvas):
     def _dope_h(self):
         return DOPE_ROW_H * max(1, len(self._rows())) + 6
 
+    def _seqs(self):
+        get = getattr(self.P, "sequences", None)
+        return get() if get else ([], None)
+
+    def _strip_h(self):
+        seqs, _cur = self._seqs()
+        return min(SB.MOST, max(SB.lanes(seqs)) + 1) * SB.LANE + 4 if seqs else 0
+
     def _curve_top(self):
-        return RULER_H + self._dope_h()
+        return RULER_H + self._strip_h() + self._dope_h()
 
     def x_of(self, frame):
         w = max(1, self.winfo_width() - PAD_L - PAD_R)
@@ -139,6 +149,7 @@ class CurveEditor(tk.Canvas):
         b = self.beats() if self.beats else None
         if b is not None and b.on:
             b.draw(self, T, RULER_H, H, W, PAD_L, PAD_R)
+        self._draw_seqs(W, H)
         self._draw_dope(W, rows)
         self._draw_curves(W, H, rows)
         self._draw_playhead(H)
@@ -165,9 +176,71 @@ class CurveEditor(tk.Canvas):
                                  font=T["font_small"])
             f += step
 
+    def _draw_seqs(self, W, H):
+        seqs, cur = self._seqs()
+        if not seqs:
+            return
+        T, top = self.T, RULER_H + 2
+        if cur is not None:
+            a, b = sorted((self.x_of(cur.start), self.x_of(cur.end)))
+            y = RULER_H + self._strip_h()
+            for x0, x1 in ((PAD_L, min(a, W)), (max(b, PAD_L), W)):
+                if x1 > x0:
+                    self.create_rectangle(x0, y, x1, H, fill=T["bg_panel"], width=0)
+        self.create_text(6, top + SB.LANE * 0.5, text="Seq", anchor="w", fill=T["fg_dim"], font=T["font_small"])
+        order = sorted(zip(seqs, SB.lanes(seqs)), key=lambda p: p[0] is cur)
+        for s, k in order:
+            k = min(k, SB.MOST - 1)
+            a, b = sorted((self.x_of(s.start), self.x_of(s.end)))
+            if b < PAD_L or a > W:
+                continue
+            a, on, y = max(a, PAD_L), s is cur, top + k * SB.LANE
+            tag = "s:%d" % next(i for i, t in enumerate(seqs) if t is s)
+            self.create_rectangle(a, y, max(b, a + 3), y + SB.LANE - 2, fill=T["accent"] if on else T["bg_main"],
+                                  outline=T["fg_text"] if on else T["wire"], tags=("seq", tag))
+            name = ("\u25c0 " if s.reversed else "") + s.name
+            if min(b, W) - a > 7 * len(name):
+                self.create_text(a + 5, y + SB.LANE * 0.5 - 1, text=name, anchor="w", font=T["font_small"],
+                                 fill=T["bg_panel"] if on else T["fg_text"], tags=("seq", tag))
+
+    def _seq_press(self, e):
+        seqs, cur = self._seqs()
+        got = None
+        for item in self.find_overlapping(e.x - 1, e.y - 1, e.x + 1, e.y + 1):
+            got = next((int(t[2:]) for t in self.gettags(item) if t.startswith("s:")), got)
+        if cur is not None and (got is None or seqs[got] is not cur):
+            k = min(SB.lanes(seqs)[next(i for i, t in enumerate(seqs) if t is cur)], SB.MOST - 1)
+            y = RULER_H + 2 + k * SB.LANE
+            if y <= e.y <= y + SB.LANE and min(abs(e.x - self.x_of(cur.start)), abs(e.x - self.x_of(cur.end))) < 6:
+                got = next(i for i, t in enumerate(seqs) if t is cur)
+        if got is None:
+            self._drag = None
+            return
+        s = seqs[got]
+        if s is not cur:
+            self.P.pick_sequence(s)
+            self._drag = None
+            return
+        da, db = abs(e.x - self.x_of(s.start)), abs(e.x - self.x_of(s.end))
+        part = "all" if min(da, db) > 7 else ("start" if da <= db else "end")
+        self._drag = ("seq", (s, part, self.frame_of(e.x), s.start, s.end))
+
+    def _seq_drag(self, e):
+        s, part, at, a, b = self._drag[1]
+        f = self.frame_of(e.x)
+        if part == "all":
+            d = float(round(f - at))
+            a, b = a + d, b + d
+        elif part == "start":
+            a = float(round(f))
+        else:
+            b = float(round(f))
+        if a != b and (a, b) != (s.start, s.end):
+            self.P.move_sequence(s, a, b)
+
     def _draw_dope(self, W, rows):
         T = self.T
-        top = RULER_H
+        top = RULER_H + self._strip_h()
         act = self.P.active()
         for r, (label, tr, n) in enumerate(rows):
             y = top + 3 + r * DOPE_ROW_H + DOPE_ROW_H * 0.5
@@ -279,6 +352,9 @@ class CurveEditor(tk.Canvas):
             self.P.scrubbed(self.snap_frame(self.frame_of(e.x), e))
             self.redraw()
             return
+        if e.y < RULER_H + self._strip_h():
+            self._seq_press(e)
+            return
         hit = self._hit(e.x, e.y)
         if hit is None:
             if not (e.state & 0x0001):
@@ -322,6 +398,9 @@ class CurveEditor(tk.Canvas):
         if mode == "scrub":
             self.P.scrubbed(self.snap_frame(self.frame_of(e.x), e))
             self.redraw()
+            return
+        if mode == "seq":
+            self._seq_drag(e)
             return
         if mode == "box":
             x0, y0 = data
@@ -393,7 +472,7 @@ class CurveEditor(tk.Canvas):
         self.redraw()
 
     def _on_double(self, e):
-        if e.y < RULER_H:
+        if e.y < RULER_H + self._strip_h():
             return
         rows = self._rows()
         act = self.P.active()

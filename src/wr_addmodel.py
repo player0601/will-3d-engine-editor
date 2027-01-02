@@ -610,4 +610,6 @@ class TplModelMixin(object):
             r += 1
         ttk.Button(f, text="Animate this model\u2026", command=lambda: self.animate_tpl(p, s)).grid(
             row=r, column=0, columnspan=2, sticky="we")
-        return r + 1
+        ttk.Button(f, text="Turn into objects\u2026", command=lambda: self.model_to_objects(snias=[s])).grid(
+            row=r + 1, column=0, columnspan=2, sticky="we")
+        return r + 2

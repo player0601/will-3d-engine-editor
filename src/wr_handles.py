@@ -271,7 +271,7 @@ def _plane_drag(vp, md, sx, sy):
         amt = [c * 0.1 for c in amt]
     if EM._grid_on(vp, md):
         step = EM._snap_step(vp)
-        amt = list(GF.snap_move(vp.app, md["anchor"], amt, step, (0, 2)))
+        amt = list(GF.whole_steps(vp.app, amt, step, (0, 2), md["off"]))
     md["amount"] = "%.2f 0 %.2f" % (amt[0], amt[2])
     md["targets"].apply("move", piv, tuple(amt))
     vp.drop_object_lists([it["obj"] for it in md["targets"].items])

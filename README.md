@@ -3,7 +3,7 @@
 A level editor for **Will Rock** (Saber Interactive, 2003). It opens the games own levels (`.lg`), changes them or
 starts new ones, bakes the light and starts the level in the game with one key.
 
-**Version 0.99 (beta).** You need your own copy of Will Rock. No game models, textures, sounds or levels are included.
+**Version 0.99.1 (beta)**, see [what is new](CHANGELOG.md). You need your own copy of Will Rock. No game models, textures, sounds or levels are included.
 
 <!-- a screenshot of the editor: put it in docs/images and write ![The editor](docs/images/editor.jpg) here -->
 
@@ -17,7 +17,8 @@ starts new ones, bakes the light and starts the level in the game with one key.
 - **Models:** put any of the games models in a level, choose the skin and starting animation, and make new animations
 - **Speed:** visibility rooms, so big levels run well
 - **Parts:** take doors, lifts and scenery out of the games levels and use them in yours
-- **Playtest:** F5 starts your level
+- **Playtest:** F5 starts your level, F6 starts it where the camera is
+- **Effects:** smoke, fire, sparks and running lights, shown live in the editor
 - **Projects:** a level with its own textures and sounds in one folder, shared as a zip
 
 ## Install

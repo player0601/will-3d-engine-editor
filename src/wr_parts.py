@@ -253,8 +253,8 @@ def capture(doc, ents, name="", fresh=False, colour=None):
 
 
 def save_prefab(pf, path):
-    with gzip.open(path, "wt", encoding="utf-8") as fh:
-        json.dump(pf, fh)
+    import wr_lgedit_core as core
+    core.write_file(path, gzip.compress(json.dumps(pf).encode("utf-8")))
 
 
 def load_prefab(path):
@@ -506,7 +506,8 @@ class PartsMixin(object):
     def set_place_many(self, many):
         self._place_many = bool(many)
         self._save_cfg_value("place_many", self._place_many)
-        for w in (getattr(self, "_maker_win", None), getattr(self, "_parts_win", None)):
+        for w in (getattr(self, "_maker_win", None), getattr(self, "_parts_win", None),
+                  getattr(self, "_particle_win", None)):
             if w is not None and w.winfo_exists() and getattr(w, "many", None) is not None and w.many.winfo_exists():
                 w.many.choice.set(int(self._place_many))
 
@@ -611,6 +612,8 @@ class PartsMixin(object):
         if self.stamp is None:
             return False
         if isinstance(self.stamp, Outline):
+            if hasattr(self.stamp, "finish"):
+                return self.stamp.key(tok)
             return self.outline_key(tok)
         if tok in ("r", "shift+r"):
             self.stamp["yaw"] = (self.stamp["yaw"] + (90.0 if tok == "r" else 15.0)) % 360.0
@@ -664,6 +667,8 @@ class PartsMixin(object):
 
     def stamp_click(self, x, y):
         if isinstance(self.stamp, Outline):
+            if hasattr(self.stamp, "finish"):
+                return self.stamp.click(x, y)
             return self.outline_click(x, y)
         at = self.stamp_point(x, y)
         if at is None:
@@ -702,6 +707,8 @@ class PartsMixin(object):
         from OpenGL import GL
         st = self.stamp
         if isinstance(st, Outline):
+            if hasattr(st, "finish"):
+                return st.draw()
             return self.outline_draw()
         mouse = getattr(self.vp, "_mouse", None)
         if st is None or mouse is None:

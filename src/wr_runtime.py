@@ -656,14 +656,16 @@ def throw_start(doc, s):
 
 
 def trampolines(doc, strict=True):
+    snias = getattr(doc, "snias", None) or []
+    throwers = [s for s in snias if is_trampoline(s) or is_katapult(s)] if strict else snias
+    if not throwers:
+        return []
     by_name = {}
-    for s in (getattr(doc, "snias", None) or []):
+    for s in snias:
         if s.name:
             by_name.setdefault(s.name, s)
     out = []
-    for s in (getattr(doc, "snias", None) or []):
-        if strict and not is_trampoline(s) and not is_katapult(s):
-            continue
+    for s in throwers:
         p = throw_params(doc, s)
         if p is None:
             continue

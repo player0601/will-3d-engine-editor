@@ -427,6 +427,14 @@ class RangesMixin(object):
         return data
 
 
+def np_rgba(cols, alpha):
+    import numpy as np
+    out = np.empty((len(cols), 4), np.float32)
+    out[:, :3] = cols
+    out[:, 3] = alpha
+    return out
+
+
 class RangesGL(object):
 
     def _ranges_gl(self):
@@ -441,25 +449,43 @@ class RangesGL(object):
             return
         if not lines and not labels:
             return
+        made = getattr(self, "_rg_arrays", None)
+        if made is None or made[0] is not lines:
+            import numpy as np
+            pts, cols = [], []
+            for col, pairs in lines:
+                if pairs:
+                    p = np.asarray(pairs, np.float32).reshape(-1, 3)
+                    pts.append(p)
+                    cols.append(np.tile(np.asarray([col[:3]], np.float32), (len(p), 1)))
+            made = self._rg_arrays = (lines, np.concatenate(pts) if pts else None,
+                                      [np_rgba(np.concatenate(cols), a) for a in (0.25, 0.95)] if pts else None)
+        _own, pts, cols = made
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_TEXTURE_2D)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
         GL.glDepthMask(GL.GL_FALSE)
         for passno, (alpha, width) in enumerate(((0.25, 1.0), (0.95, 1.6))):
+            if pts is None:
+                break
             if passno == 0:
                 GL.glDisable(GL.GL_DEPTH_TEST)
             else:
                 GL.glEnable(GL.GL_DEPTH_TEST)
                 GL.glDepthFunc(GL.GL_LEQUAL)
             GL.glLineWidth(width)
-            GL.glBegin(GL.GL_LINES)
-            for col, pairs in lines:
-                GL.glColor4f(col[0], col[1], col[2], alpha)
-                for a, b in pairs:
-                    GL.glVertex3f(*a)
-                    GL.glVertex3f(*b)
-            GL.glEnd()
+            rgba = cols[passno]
+            GL.glPushClientAttrib(GL.GL_CLIENT_VERTEX_ARRAY_BIT)
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+            GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glDisableClientState(GL.GL_TEXTURE_COORD_ARRAY)
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, pts)
+            GL.glColorPointer(4, GL.GL_FLOAT, 0, rgba)
+            GL.glDrawArrays(GL.GL_LINES, 0, len(pts))
+            GL.glPopClientAttrib()
         GL.glLineWidth(1.0)
         GL.glDepthMask(GL.GL_TRUE)
         self._labels_gl([(p, t, COL[c]) for p, t, c, _n in labels[:60]])

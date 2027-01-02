@@ -71,30 +71,6 @@ class Targets(object):
         size = OA.sizes(pts, ax) if pts else (0.0, 0.0, 0.0)
         return [k for k in range(3) if size[k] <= max(size) * 1e-5]
 
-    def grid_anchor(self):
-        if self.grid is not None and GF.get(self.grid):
-            if not all(GF.fits(self.grid, o) for o in self._whole()):
-                return (0.0, 0.0, 0.0)
-            pts = [p for it in self.items if it["kind"] == "verts"
-                   for p in (it["base"] if it["ids"] is None else [it["base"][i] for i in it["ids"]])]
-            if pts:
-                return GF.low(self.grid, pts)
-            return GF.to_grid(self.grid, self.items[0]["pos"]) if self.items else (0.0, 0.0, 0.0)
-        if any(OA.tilted(o) for o in self._whole()):
-            return (0.0, 0.0, 0.0)
-        lo = None
-        for it in self.items:
-            if it["kind"] != "verts":
-                continue
-            base, ids = it["base"], it["ids"]
-            vs = [base[i] for i in ids] if ids is not None else base
-            if vs:
-                m = [min(v[k] for v in vs) for k in range(3)]
-                lo = m if lo is None else [min(lo[k], m[k]) for k in range(3)]
-        if lo is not None:
-            return tuple(lo)
-        return tuple(self.items[0]["pos"]) if self.items else (0.0, 0.0, 0.0)
-
     def restore(self):
         for it in self.items:
             if it["kind"] == "verts":

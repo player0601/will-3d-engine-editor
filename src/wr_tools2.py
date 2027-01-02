@@ -493,8 +493,9 @@ class PlaytestOptsMixin(object):
     def playtest_opts(self):
         o = self._load_cfg_value("playtest_opts", {}, want=dict) or {}
         o.setdefault("windowed", True)
-        o.setdefault("weapons", "all")
+        o.setdefault("weapons", "level start")
         o.setdefault("engine", "game")
+        o.setdefault("dbg_look", True)
         return o
 
     def playtest_options_dialog(self):
@@ -505,16 +506,18 @@ class PlaytestOptsMixin(object):
             ("engine", "Play it in", "choice", PT.ENGINES[0 if o["engine"] == "game" else 1], PT.ENGINES),
             ("windowed", "In a window (not full screen)", "bool", bool(o.get("windowed", True)), None),
             ("god", "God mode (no damage)", "bool", bool(o.get("god")), None),
-            (None, "The rebuilt game plays like Will Rock 1.2. The rest works only in the test build:", "note", None, None),
-            ("at_camera", "Start where the editor camera is (facing its way)", "bool", bool(o.get("at_camera")), None),
-            ("noai", "No enemies (AI actors are not created)", "bool", bool(o.get("noai")), None),
-            ("weapons", "Weapons", "choice", o.get("weapons", "all"), ("all", "level start", "shovel only")),
-            (None, "DEBUG INFO overlay (F3 in the game hides / shows it):", "note", None, None),
+            ("at_camera", "Start where the editor camera is (F6 does it once)", "bool", bool(o.get("at_camera")), None),
+            ("noai", "No enemies (in the rebuilt game they stand still)", "bool", bool(o.get("noai")), None),
+            ("weapons", "Weapons", "choice", o.get("weapons", "level start"), ("level start", "all", "shovel only", "no weapons")),
+            (None, "Shown in the game. F3 hides and shows it, F4 marks what you look at: the\n"
+                   "editor lists the marks when the game is closed.\n"
+                   "Keys of the game itself: ` flies through walls, Alt+1 stops the enemies or lets\n"
+                   "them go on, Alt+3 god mode, Alt+4 heals, Alt+6 kills all enemies", "note", None, None),
         ]
-        for k, lab in PT.DBG_PARTS:
-            rows.append(("dbg_" + k, lab, "bool", bool(o.get("dbg_" + k, k in ("pos", "domains", "scripts"))), None))
+        for k, lab in PT.DBG_PARTS[-1:] + PT.DBG_PARTS[:-1]:
+            rows.append(("dbg_" + k, lab, "bool", bool(o.get("dbg_" + k)), None))
         rows += [
-            (None, "Rendering:", "note", None, None),
+            (None, "Only in the test build:", "note", None, None),
             ("nofog", "No fog", "bool", bool(o.get("nofog")), None),
             ("nospots", "No spot lights / decals", "bool", bool(o.get("nospots")), None),
             ("noflash", "No screen flashes", "bool", bool(o.get("noflash")), None),

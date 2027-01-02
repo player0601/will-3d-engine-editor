@@ -1,4 +1,4 @@
-WILL 3D ENGINE - EDITOR  v0.99 (beta)
+WILL 3D ENGINE - EDITOR  v0.99.1 (beta)
 Level editor for Will Rock
 ==============================================================
 
@@ -41,7 +41,7 @@ HOW TO RUN
    Make a copy of an original level before you change it, and save
    your own levels under a new name.
 
-4. Press F5 to play the level.
+4. Press F5 to play the level, or F6 to start where the camera is.
    F5 starts WillRock_game.exe, the rebuilt game. It runs from a
    folder called editor_play in your game folder, with its own
    settings and saves. File > Playtest options has the test build,
@@ -50,6 +50,8 @@ HOW TO RUN
 
 GOOD TO KNOW
 --------------------------------------------------------------
+- Unsaved work is copied to the autosave folder every 3 minutes:
+  File > Open an autosaved copy.
 - File > Level projects keeps a level with its own textures and
   sounds in one folder, and makes a zip to share.
 - Help menu: start here, all the keys, and what is new.

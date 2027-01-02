@@ -338,6 +338,7 @@ class _PCT:
                 elif ct==0xF2: self.fmt=struct.unpack("<I",f.read(4))[0]
                 elif ct==0xF9: self.mips=struct.unpack("<I",f.read(4))[0]
                 elif ct in (0xFA,0xFB): f.seek(4,1)
+                elif co==0 and ct in (0xF3,0xF5,0xF6,0xF7,0xF8): f.seek(4,1)
                 elif ct==0xF4: self.doff=f.tell(); break
                 else: f.seek(co,1)
     def image(self):

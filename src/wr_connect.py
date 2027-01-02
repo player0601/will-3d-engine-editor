@@ -6,6 +6,7 @@ from tkinter import ttk
 import wr_domtype as DT
 import wr_lgedit_core as core
 import wr_maker as M
+import wr_ownmsg as OM
 import wr_sound as SND
 
 SKY = -1e9
@@ -18,7 +19,7 @@ EVENT = re.compile(r"^ON_(ACTIVATE|DEACTIVATE|START|STOP|ACTION|COMPLETE|LOCK_CM
 
 def texts(app):
     seen, out = set(), []
-    places = [getattr(app.doc, "path", None)] + list((getattr(app, "game_dirs", None) or {}).values())
+    places = [getattr(app.doc, "source_path", None)] + list((getattr(app, "game_dirs", None) or {}).values())
     for p in places:
         for _ in range(4):
             p = os.path.dirname(p) if p else ""
@@ -37,7 +38,7 @@ def texts(app):
                         if m:
                             out.append((m.group(1), m.group(2)))
                     if out:
-                        return sorted(out, key=lambda x: (not x[0].startswith("LIN_"), x[0].lower()))
+                        return sorted(out, key=lambda x: (not x[0].startswith("MY_"), not x[0].startswith("LIN_"), x[0].lower()))
     return out
 
 
@@ -253,7 +254,7 @@ class ConnectWindow(tk.Toplevel):
         elif "SHOW" in cmds and not self.texts:
             note = "The game's texts were not found. Open a level inside a game folder, or type the text's id."
         elif "SHOW" in cmds:
-            note = "The game speaks the line too if a sound has the same name. Not shown in co-op."
+            note = "Pick a line of the game, or type your own text. The game speaks a line if a sound has its name. Not shown in co-op."
         self.note.configure(text=note)
 
     def fill_texts(self):
@@ -299,6 +300,14 @@ class ConnectWindow(tk.Toplevel):
         if "SHOW" in cmds and not text:
             self.note.configure(text="Choose the text first.")
             return None
+        if "SHOW" in cmds and OM.looks_typed(text, dict(self.texts)):
+            try:
+                text = OM.save(app, self.v["text"].get())
+            except (OSError, ValueError) as ex:
+                self.note.configure(text=str(ex))
+                return None
+            self.texts = texts(app)
+            self.v["text"].set(text)
         prefix = self.v["prefix"].get().strip() if self.many.get() else None
         ev = self.v["event"].get()
         _t, on, off = next(e for e in self.events if e[0] == ev)

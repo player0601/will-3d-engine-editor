@@ -157,7 +157,9 @@ NOTES = {
         "Put the volume where the secret is and you are done."),
     "dom_snd": (
         "gsDOMAIN_LIST_SND. An ambient sound region. [DOM_SND] fadeTime is "
-        "the crossfade at the boundary, in seconds."),
+        "the crossfade at the boundary, in seconds. Locks do nothing here: it "
+        "plays whenever the player is inside. For a sound that waits for "
+        "something, give it to an actor with [SOUND] action = \"START\"."),
     "dom_tpt": (
         "domTPT_DOMAIN_LIST. A teleport. [TELEPORT] names where it sends "
         "you."),

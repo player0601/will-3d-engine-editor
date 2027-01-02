@@ -71,7 +71,10 @@ def _same(a, b):
         return False
 
 
-def prepare_game(exe, game_root, lg_path, windowed=True):
+GAME_ENV = ("WR_GOD", "WR_DBGINFO", "WR_MARKS", "WR_GUNS")
+
+
+def prepare_game(exe, game_root, lg_path, windowed=True, still=False):
     d = os.path.join(game_root, PLAY_DIR)
     os.makedirs(d, exist_ok=True)
     run = os.path.join(d, GAME_NAME)
@@ -108,6 +111,8 @@ def prepare_game(exe, game_root, lg_path, windowed=True):
                           ("Video", "VIDEO_Show", "No"), ("Video", "VIDEO_FullScr", "No" if windowed else "Yes"),
                           ("Movies", "UbiSoftLogo", "none"), ("Movies", "Saber3dLogo", "none")):
         t = set_ini(t, sec, key, val)
+    if still:
+        t = set_ini(t, "Debug", "Decomp_OFF_AI", "Yes")
     with open(os.path.join(d, "willrock.ini"), "w", encoding="latin-1", newline="") as fh:
         fh.write(t.replace("\n", "\r\n"))
     conf = os.path.join(d, "dgVoodoo.conf")
@@ -120,9 +125,9 @@ def prepare_game(exe, game_root, lg_path, windowed=True):
 
 
 def launch_game(exe, game_root, lg_path, on_exit=None, env_extra=None, windowed=True):
-    run, d = prepare_game(exe, game_root, lg_path, windowed)
+    run, d = prepare_game(exe, game_root, lg_path, windowed, bool((env_extra or {}).get("WR_NOAI")))
     env = {k: v for k, v in os.environ.items() if not k.startswith("WR_")}
-    env.update({k: v for k, v in (env_extra or {}).items() if k == "WR_GOD"})
+    env.update({k: v for k, v in (env_extra or {}).items() if k in GAME_ENV})
     env["WR_ESCQUIT"] = "1"
     if windowed:
         env["__COMPAT_LAYER"] = "HIGHDPIAWARE"
@@ -130,6 +135,43 @@ def launch_game(exe, game_root, lg_path, on_exit=None, env_extra=None, windowed=
     if on_exit:
         threading.Thread(target=lambda: on_exit(proc.wait()), daemon=True).start()
     return proc
+
+
+def marks_path():
+    d = os.path.join(tempfile.gettempdir(), "wr_playtest")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "marks.txt")
+
+
+def read_marks(path=None):
+    out = []
+    try:
+        with open(path or marks_path(), encoding="latin-1") as fh:
+            for ln in fh:
+                c = ln.rstrip("\r\n").split("\t")
+                if len(c) != 8:
+                    continue
+                v = [[float(x) for x in s.split()] for s in c[5:]]
+                if all(len(x) == 3 for x in v):
+                    out.append({"kind": c[0], "name": c[1], "wall": c[2], "face": int(c[3]), "tex": c[4],
+                                "at": v[0], "eye": v[1], "dir": v[2]})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def log_errors(game_root):
+    out = []
+    try:
+        with open(os.path.join(game_root, PLAY_DIR, "WillRock_log.txt"), encoding="latin-1") as fh:
+            for ln in fh:
+                m = re.match(r"\S+\s+\S+ err\s+(.*\S)", ln)
+                if m and m.group(1) != "QQQ" and m.group(1) not in out and not re.match(
+                        r"Error loading file .*_(here|playtest)$", m.group(1)):
+                    out.append(m.group(1))
+    except OSError:
+        pass
+    return out
 
 
 def describe_exit(code):
@@ -152,6 +194,33 @@ def playtest_path(doc):
     d =os.path.join(tempfile.gettempdir(), "wr_playtest")
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, base + "_playtest.lg")
+
+
+def old_dir():
+    d = os.path.join(tempfile.gettempdir(), "wr_playtest", "old")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def keep_old(path, most=20):
+    import filecmp
+    import glob
+    import shutil
+    import time
+    try:
+        if not os.path.isfile(path):
+            return None
+        base = os.path.splitext(os.path.basename(path))[0]
+        have = sorted(glob.glob(os.path.join(glob.escape(old_dir()), glob.escape(base) + "_????-??-??_??-??-??.lg")))
+        if have and filecmp.cmp(have[-1], path, shallow=False):
+            return have[-1]
+        to = os.path.join(old_dir(), "%s_%s.lg" % (base, time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(os.path.getmtime(path)))))
+        shutil.copy2(path, to)
+        for f in (have + [to])[:-most]:
+            os.remove(f)
+        return to
+    except OSError:
+        return None
 
 
 def _hidden():
@@ -193,7 +262,8 @@ DBG_PARTS = (("pos", "Player position / level name"), ("domains", "Domains drawn
              ("scripts", "Scripts of the domains you are in"), ("player", "Player state"),
              ("weapon", "Weapon state"), ("enemies", "Nearby enemies' state"),
              ("target", "What the crosshair is on"), ("stats", "Frame rate and counts"),
-             ("coll", "Collision around the player"))
+             ("coll", "Collision around the player"),
+             ("look", "What you look at: object, face, texture, solid or not (rebuilt game)"))
 
 
 def playtest_env(opts, cam=None):
@@ -206,7 +276,7 @@ def playtest_env(opts, cam=None):
     w = o.get("weapons", "all")
     if w == "level start":
         env["WR_STARTAMMO"] = "1"
-    elif w == "shovel only":
+    elif w in ("shovel only", "no weapons"):
         env["WR_SHOVELONLY"] = "1"
         env["WR_STARTWPN"] = "0"
     if o.get("at_camera") and cam:

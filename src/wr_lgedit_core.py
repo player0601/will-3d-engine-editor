@@ -28,7 +28,7 @@ class EdObject:
                  "face_uvs", "face_tex_ids", "global_tex_id",
                  "lm_tex_id", "lm_render_id", "lm_face_uvs", "lm_uv_points",
                  "lm_tex_name", "raw_bytes", "raw_off", "edited", "origin",
-                 "smooth_angle", "helper", "face_tex2", "load_state", "parent_name", "own_axes")
+                 "smooth_angle", "helper", "face_tex2", "load_state", "parent_name", "own_axes", "hidden")
 
     def __init__(self, name, verts, faces, uv_points=None, tex_id=0,
                  fc=0, script="", collide=True, node_id=0, extra_tex_ids=None,
@@ -195,7 +195,7 @@ class EdObject:
 
 class EdSnia:
     __slots__ = ("name", "tpl", "cls", "pos", "scale", "script", "rot",
-                 "edited")
+                 "edited", "hidden")
 
     IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
@@ -232,7 +232,7 @@ class EdSnia:
 
 class EdLight:
     __slots__ = ("ltype", "name", "pos", "rgb", "near", "far", "cast_shadows",
-                 "unlimited", "script", "layer", "targets", "flags", "cone", "axes")
+                 "unlimited", "script", "layer", "targets", "flags", "cone", "axes", "hidden")
 
     def __init__(self, ltype, name, pos, rgb, near=200.0, far=600.0,
                  cast_shadows=True, unlimited=False):
@@ -2493,7 +2493,7 @@ class EdActorMesh:
                  "light_tint",
                  "probe_anchor", "no_probe", "portal_tex", "uv_warp_local",
                  "sfx_emitters", "spawned_by", "seq_verts", "seq_dur", "_seq_ref",
-                 "fx_hidden", "new_node", "own_axes")
+                 "fx_hidden", "new_node", "own_axes", "hidden")
 
     def __init__(self, actor, node, verts, faces, uv_points=None,
                  face_uvs=None, face_tex_ids=None, global_tex_id=None,
@@ -4383,6 +4383,39 @@ def load_lightmap_opts(doc, lg_path):
     return n
 
 
+def write_file(path, data):
+    path = os.path.realpath(path)
+    tmp = path + ".saving"
+    try:
+        links = os.stat(path).st_nlink
+    except OSError:
+        links = 1
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if links < 2:
+            os.replace(tmp, path)
+            return
+    except PermissionError:
+        pass
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        with open(path, "wb") as fh:
+            fh.write(data)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def _save_lg_impl(doc, path, progress=None):
     progress = progress or _no_progress
     progress(0.02, "Writing the objects")
@@ -4919,7 +4952,9 @@ def _save_lg_impl(doc, path, progress=None):
                     if node is not None:
                         top.append(_ALx._to_chunk(node))
                 except Exception:
-                    pass
+                    doc._tex_warnings = list(getattr(doc, "_tex_warnings", None) or []) + [
+                        "a part of this level (%s) could not be read and is not in the saved file; keep the old file"
+                        % bytes(tag)[::-1].hex().upper()]
         except Exception:
             pass
 
@@ -4932,8 +4967,7 @@ def _save_lg_impl(doc, path, progress=None):
     doc._structure_problems = verify_structure(blob)
 
     progress(0.9, "Writing the file")
-    with open(path, "wb") as fh:
-        fh.write(blob)
+    write_file(path, blob)
     save_lightmap_opts(doc, path)
     doc.source_path = path
     doc.dirty = False
@@ -5823,8 +5857,9 @@ def join_objects(doc, objs, name=None):
                 faces.append((f[0] + vbase, f[1] + vbase, f[2] + vbase,
                               u[0], u[1], u[2]))
             else:
-                faces.append((f[0] + vbase, f[1] + vbase, f[2] + vbase,
-                              ubase, ubase, ubase))
+                u = o.face_uvs[fi] if o.face_uvs and fi < len(o.face_uvs) else (0, 0, 0)
+                faces.append((f[0] + vbase, f[1] + vbase, f[2] + vbase)
+                             + tuple(ubase + (k if k is not None and 0 <= k < npool else 0) for k in u))
             if o.face_uvs and fi < len(o.face_uvs):
                 t = o.face_uvs[fi]
                 face_uvs.append(tuple((ubase + k) if (k is not None and 0 <= k < npool)
@@ -7331,7 +7366,7 @@ LPTA_CLASSES = (
 
 NON_SOLID_CLASSES = frozenset({
     "water", "lava", "sfx_waterfall", "sob_tree", "sob_grass", "cinema",
-    "wr_ui_cherep", "ui_snd_woofer", "flare", "ripple",
+    "wr_ui_cherep", "ui_snd_woofer", "flare", "ripple", "runway_light",
 })
 
 
@@ -7549,6 +7584,21 @@ def lpta_to_object(doc, snia, keep_snia=False):
     return made
 
 
+def _own_textures(doc, am, o):
+    ids = {}
+
+    def to(t):
+        if t not in ids:
+            ids[t] = doc.tex_id(am.tex_names[t] if t is not None and 0 <= t < len(am.tex_names) and am.tex_names[t] else "white")
+        return ids[t]
+    o.face_tex_ids = [None if t is None else to(t) for t in o.face_tex_ids]
+    if o.global_tex_id is not None or not o.face_tex_ids:
+        o.global_tex_id = to(o.global_tex_id)
+    if o.global_tex_id is None:
+        o.global_tex_id = next((t for t in o.face_tex_ids if t is not None), None)
+    o.tex_id = o.global_tex_id if o.global_tex_id is not None else to(None)
+
+
 def actor_part_object(doc, am):
     o = EdObject(doc.unique_object_name(am.shown_node or am.actor or "mesh"),
                  [tuple(v) for v in am.verts],
@@ -7559,7 +7609,11 @@ def actor_part_object(doc, am):
                          and am.global_tex_id >= 0 else 0))
     o.face_uvs = list(am.face_uvs or [])
     o.face_tex_ids = list(am.face_tex_ids or [])
+    if len(o.face_uvs) == len(o.faces):
+        o.faces = [tuple(f[:3]) + tuple(k or 0 for k in u) for f, u in zip(o.faces, o.face_uvs)]
     o.global_tex_id = am.global_tex_id
+    if am.tex_names is not None:
+        _own_textures(doc, am, o)
     copy_lightmap(am, o)
     if o.lm_tex_name in (doc.lightmap_names or []):
         o.lm_render_id = len(doc.textures) + list(doc.lightmap_names).index(o.lm_tex_name)
@@ -8477,6 +8531,7 @@ _EXT_TPL_CACHE = {}
 
 
 EXTERNAL_TPL_FRAME = [None]
+HOLD_POSE = [None]
 
 
 def set_external_tpl_frame(frame):
@@ -8593,7 +8648,7 @@ def _ext_template(path, cls="", sheet=None, frame=None):
     except Exception:
         show = None
     want = EXTERNAL_TPL_FRAME[0]
-    if frame is not None and want is None:
+    if frame is not None and (want is None or HOLD_POSE[0] is not None):
         want = frame
     if want is None:
         try:
@@ -8810,6 +8865,27 @@ def _ext_play(doc, s, path, keep, protos, keys, mat):
         return
 
 
+def _held(path, keep, keys, mat, frame):
+    import numpy as np
+    import wr_tplfile as T
+    m = T.load(path)
+    pts = np.asarray(mat, dtype=float).reshape(4, 4)
+    shown, nth, at = m.visible(frame), {}, {}
+    for o, v in zip(m.objects, m.posed(m.world(m.pose(frame)))):
+        nm = m.names[o["node"]]
+        nth[nm] = nth.get(nm, -1) + 1
+        at[(nm, nth[nm], len(v))] = (shown[o["node"]], v)
+    out = []
+    for i, am in enumerate(keep):
+        got = at.get(tuple(keys[i]) + (len(am.verts),)) if i < len(keys) else None
+        if got is not None:
+            if not got[0]:
+                continue
+            am.verts = [tuple(p) for p in (got[1] @ pts[:3, :3] + pts[3, :3]).tolist()]
+        out.append(am)
+    return out
+
+
 def external_tpl_meshes(doc, s):
     root = EXTERNAL_TPL_ROOT[0]
     tpl = (getattr(s, "tpl", "") or "").strip()
@@ -8850,7 +8926,8 @@ def external_tpl_meshes(doc, s):
         own = _tpl_own_class(path)
         if own:
             variant_cls = own
-    got = _ext_template(path, variant_cls, _sheet, _play_start(doc, s, path) if (variant_cls or "").lower() == "dynamic" else None)
+    got = _ext_template(path, variant_cls, _sheet, HOLD_POSE[0] if HOLD_POSE[0] is not None else
+                        _play_start(doc, s, path) if (variant_cls or "").lower() == "dynamic" else None)
     if not got:
         return []
     protos, names, scale, item = got[:4]
@@ -8921,7 +8998,9 @@ def external_tpl_meshes(doc, s):
         keep.append(am)
     _ext_class_effects(doc, s, cls, keep, protos, names, extra, mat,
                        scale, item, _sheet)
-    if (cls or "").strip().lower() == "dynamic":
+    if HOLD_POSE[0] is not None:
+        keep = _held(path, keep, (extra or {}).get("proto_keys") or [], mat, HOLD_POSE[0])
+    elif (cls or "").strip().lower() == "dynamic":
         _ext_play(doc, s, path, keep, protos, (extra or {}).get("proto_keys") or [], mat)
     if ENEMY_FLOOR["on"] and keep and enemy_stands(cls, _own_sheet):
         _drop_to_floor(doc, s, keep)
@@ -9078,7 +9157,7 @@ def _ext_class_effects(doc, s, cls, keep, protos, names, extra, mat, scale,
             am.uv_warp_local = list(pr.local_verts or ())
     seq = (extra or {}).get("seq")
     phase = 0.0
-    if seq:
+    if seq and HOLD_POSE[0] is None:
         try:
             phase = _RT.instance_phase(s.name or cls)
         except Exception:

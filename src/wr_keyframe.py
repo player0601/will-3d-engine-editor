@@ -318,6 +318,7 @@ class ActorAnimation(object):
         s = self.sequence(name)
         if s is not None:
             s.start, s.end = float(start), float(end)
+            s.span = abs(s.end - s.start)
             s.duration_ms = float(duration_ms)
             s.action_frame = int(action_frame)
             return s

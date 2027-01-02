@@ -340,8 +340,8 @@ TURNING A MESH INTO AN ACTOR  (Actors menu)
         A `dynamic` conversion is seeded with OPEN/CLOSE sequences and a
         [DYNAMIC] sheet, so it is ready to animate in the keyframe editor.
 
-  Bake LPTA actor back to objects
-        The inverse, for editing geometry that only exists inside a template.
+  Turn an LPTA actor or .tpl model into objects
+        The inverse, for editing geometry that only exists inside a template or a model file.
 
   A newly placed actor appears immediately. doc.actor_meshes is built once at
   load, so a template made during the session had no entry in it and stayed
@@ -418,9 +418,10 @@ template row means it carries a behaviour script. Select an item to load it into
                in-game facing nor something you could type back unchanged.)
   Lights ..... type, position, RGB, near/far.
 
-Snapping: tick "Grid snap" and pick a step from the list (default 1). It rounds
-every position/size edit and every drag to that grid, and the viewport grid is
-drawn at that step. Change the step without typing: the mouse wheel over the
+Snapping: tick "Grid snap" and pick a step from the list (default 1). Every
+drag then moves in whole steps FROM WHERE THE THING IS, so parts that fit
+together keep fitting, also when they are not on the grid. Numbers typed in the
+side panel are used exactly. The viewport grid is drawn at that step. Change the step without typing: the mouse wheel over the
 list, the half / x2 buttons, or the [ and ] keys. Shift+' turns grid snap on or
 off; holding Ctrl while dragging does the opposite of the box. "To grid"
 (Ctrl+') moves the selection onto the grid: meshes by their lowest corner,
@@ -430,17 +431,16 @@ the grid to the selection (Ctrl+Shift+') or to the level's main walls: moving,
 nudging, snapping, new objects and prefabs then follow those walls. The level
 itself does not change. Nudge (arrow keys, PgUp / PgDn) moves by
 the Nudge value, which by default follows the snap step. SCALING honours it too, which it did not
-before: geometry snaps by the resulting SIZE (that is what a grid means for a
-box - where the edges land, not a multiple of whatever the box happened to be),
-and a SNIA, which has no size, snaps its MULTIPLIER by the step read as a
+before: geometry grows by whole steps from the size it has, and its edges move by
+whole steps too: the middle stays where it is and both sides move one step each.
+A SNIA, which has no size, snaps its MULTIPLIER by the step read as a
 fraction - 1.0 gives whole multiples, 0.25 gives quarters.
 
 Two rules keep that honest. A UNIFORM scale takes one factor from the largest
 axis and applies it to all three, so the box stays the shape it was instead of
-coming apart into three separately-rounded axes. And an axis SMALLER THAN THE
-STEP is left alone: this used to clamp every axis up to one whole step, which
-silently inflated a 2-unit floor to 5 units thick the moment you set Snap 5 -
-the floor appeared to grow in Y for no visible reason.
+coming apart into three separately-rounded axes. And with snap on each side
+moves as far as the mouse does, in whole steps, so a thin plate snaps like
+everything else. It cannot get thinner than one step allows: hold Ctrl for that.
 
 ----------------------------------------------------------------------------
 SELECTING THINGS
@@ -1840,6 +1840,9 @@ of them, so what survives a filter is still identifiable at a glance.
 
 import os
 from wr_sheets import tpl_sheets
+from wr_views import HideMixin, ViewsMixin, PlayHereMixin, shown
+from wr_autosave import AutosaveMixin
+from wr_modelcheck import ModelCheckMixin
 import sys
 import math
 import colorsys
@@ -2571,6 +2574,7 @@ KEY_ACTIONS = [
     ("file", "save",           "Save",                       "ctrl+s"),
     ("file", "save_as",        "Save as",                    "ctrl+shift+s"),
     ("file", "playtest",       "Playtest level (box_test)",  "F5"),
+    ("file", "play_here",      "Play from here",             "F6"),
     ("file", "playtest_opts",  "Playtest options",           "shift+F5"),
     ("edit", "undo",           "Undo",                       "ctrl+z"),
     ("edit", "redo",           "Redo",                       "ctrl+y"),
@@ -2605,6 +2609,12 @@ KEY_ACTIONS = [
     ("view", "frame_all",      "Frame all",                  "f"),
     ("view", "frame_sel",      "Frame selection",            "period"),
     ("view", "frame_actors",   "Frame LPTA actors",          "shift+a"),
+    ("view", "hide_sel",       "Hide the selection",         "ctrl+h"),
+    ("view", "hide_others",    "Show only the selection",    "shift+h"),
+    ("view", "hide_none",      "Show everything hidden",     "alt+h"),
+    ("view", "views",          "Camera views",               "ctrl+grave"),
+] + [("view", "view_go_%d" % i, "Go to camera view %d" % i, "ctrl+%d" % i) for i in range(1, 5)
+     ] + [("view", "view_keep_%d" % i, "Keep this camera view as %d" % i, "ctrl+shift+%d" % i) for i in range(1, 5)] + [
     ("view", "toggle_domains", "Show domain volumes",        "v"),
     ("view", "toggle_billboards", "Billboards face the camera", "b"),
     ("view", "domain_declutter", "Domains: declutter\u2026",     "alt+v"),
@@ -3764,10 +3774,18 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
     def _draw_gl(self):
         self._free_dead_textures()
         self._in_frame = True
+        app = self.app
+        was = (getattr(app, "light_preview", False), getattr(app, "show_lightmap", False))
+        self._lit_now = self._lit_on()
+        if self._lit_now:
+            self._lit_begin(app.doc)
+            app.light_preview = app.show_lightmap = False
         try:
             self._draw_frame()
         finally:
             self._in_frame = False
+            if self._lit_now:
+                app.light_preview, app.show_lightmap = was
 
     def _draw_frame(self):
         GL.glDepthMask(GL.GL_TRUE)
@@ -3825,7 +3843,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                     continue
                 if getattr(am, "role", None) in ("fog", "caust"):
                     continue
-                if getattr(am, "fx_hidden", False) or (dnv and dn_hides(dnv, am)):
+                if getattr(am, "hidden", False) or getattr(am, "fx_hidden", False) or (dnv and dn_hides(dnv, am)):
                     continue
                 if id(am) in self._vis_off:
                     continue
@@ -3838,11 +3856,11 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                     continue
                 self._actor_gl(am, selected=(id(am) in solid),
                                amode=mode, alpha=alpha)
-        for am in self._external_meshes():
-            if not am.faces:
-                continue
-            if not self._visible(am):
-                self._culled += 1
+        if self._lit_now:
+            self._lit_pass(doc)
+        wr_runway.light_pass(self)
+        for am in self._ext_visible(self._external_meshes()):
+            if self.app.hide_ext(am):
                 continue
             mode, alpha = self._actor_alpha_mode(am)
             if mode == "blend":
@@ -3875,6 +3893,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
             GL.glDisable(GL.GL_BLEND)
         self._sfx_particles_gl()
+        wr_runway.glow_pass(self)
 
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_TEXTURE_2D)
@@ -3883,7 +3902,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
         if self.show_grid:
             self._grid_gl()
         if getattr(self.app, "show_snias", True):
-            self._snia_batch(doc.snias, selset)
+            self._snia_batch([s for s in doc.snias if shown(s)] if self.app.hidden_count else doc.snias, selset)
         for s in doc.snias:
             if id(s) in selset:
                 self._snia_gl(s, selected=True)
@@ -3891,7 +3910,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
         if getattr(self.app, "show_trampolines", True):
             self._trampoline_gl()
         if getattr(self.app, "show_lights", True):
-            self._light_batch(doc.lights, selset)
+            self._light_batch([x for x in doc.lights if shown(x)] if self.app.hidden_count else doc.lights, selset)
         for lg in doc.lights:
             if id(lg) in selset:
                 self._light_gl(lg, selected=True)
@@ -3973,6 +3992,38 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
 
     def _pick_near(self, items, sx, sy):
         return items
+
+    def _near_emitters(self, ems, eye, reach):
+        near = []
+        for e in ems:
+            a = e.anchor()
+            d = math.sqrt(sum((a[i] - eye[i]) ** 2 for i in range(3))) if eye is not None else 0.0
+            if d <= reach:
+                near.append((d, e))
+        return sorted(near, key=lambda x: x[0])
+
+    def _lit_on(self):
+        return False
+
+    def _lit_begin(self, doc):
+        pass
+
+    def _lit_pass(self, doc):
+        pass
+
+    def _gizmo_hits(self, items, sx, sy):
+        return []
+
+    def _ext_visible(self, got):
+        out = []
+        for am in got:
+            if not am.faces:
+                continue
+            if self._visible(am):
+                out.append(am)
+            else:
+                self._culled += 1
+        return out
 
     def _particles_draw(self, SP, e, t, budget, R, U, tint):
         if R is None:
@@ -4399,6 +4450,8 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
         return self._probe
 
     def _probe_tint(self, am):
+        if getattr(self, "_lit_now", False) and self._in_frame and getattr(am, "external", False) and am.verts:
+            return self._lit_tint(am)
         if not getattr(self.app, "show_probe_light", True):
             return None
         if not getattr(am, "external", False):
@@ -4976,21 +5029,32 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             got = core.level_effect_emitters(self.app.doc)
         except Exception:
             got = []
+        try:
+            got = got + emitters_now(self.app)
+        except Exception:
+            pass
         self._ems_now = got if hold else None
         return got
 
     def sfx_emitters(self):
-        out = []
         show_items = getattr(self.app, "show_item_spark", True)
-        for am in self._external_meshes():
+        ext = self._external_meshes()
+        key = (show_items, frozenset(getattr(self.app, "_hide_owners", ()) or ()))
+        got = getattr(self, "_ext_ems", None)
+        if got is not None and got[0] is ext and got[1] == key:
+            return got[2] + self._level_emitters()
+        out = []
+        for am in ext:
+            if self.app.hide_ext(am):
+                continue
             ems = getattr(am, "sfx_emitters", None)
             if ems:
                 if show_items:
                     out.extend(ems)
                 else:
                     out.extend(e for e in ems if e.name != "item_sparks")
-        out.extend(self._level_emitters())
-        return out
+        self._ext_ems = (ext, key, out)
+        return out + self._level_emitters()
 
     PARTICLE_TOTAL = 6000
 
@@ -5085,17 +5149,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
         R = (flat[0], flat[4], flat[8])
         U = (flat[1], flat[5], flat[9])
         F = (flat[2], flat[6], flat[10])
-        near = []
-        for e in ems:
-            a = e.anchor()
-            d = 0.0
-            if eye is not None:
-                d = math.sqrt((a[0] - eye[0]) ** 2 + (a[1] - eye[1]) ** 2
-                              + (a[2] - eye[2]) ** 2)
-                if d > self.PARTICLE_REACH:
-                    continue
-            near.append((d, e))
-        near.sort(key=lambda x: x[0])
+        near = self._near_emitters(ems, eye, self.PARTICLE_REACH)
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_CULL_FACE)
         GL.glEnable(GL.GL_BLEND)
@@ -6084,6 +6138,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             self._dom_cache.pop(id(o), None)
             self._cen_cache.pop(id(o), None)
             self._world_stale.add(id(o))
+            (getattr(self, "_lit_cache", None) or {}).pop(id(o), None)
         self._vsc = None
         self._pv_skip = None
 
@@ -6895,27 +6950,32 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                           sum(p[1] for p in cs) / len(cs),
                           sum(p[2] for p in cs) / len(cs))
         self._rot_angle = 0.0
+        self._xf_group = self._scale_group()
 
-    def _xf_anchor(self):
+    def _scale_group(self):
+        if len(self._xf_targets) < 2 or getattr(self.app, "tool", "") != "scale":
+            return None
+        import wr_xform as X
+        tg = X.collect(self.app)
+        return X.prepared(tg) if len(tg.items) > 1 and tg._whole() else None
+
+    def _scale_together(self, tg, mode, factor, snap, reach):
+        import wr_xform as X
+        import wr_editmode as EM
+        axes = {"x": (0,), "y": (1,), "z": (2,), "xz": (0, 2)}.get(mode, (None,))
+        frame = tg.frame()
+        size = max(EM._size_along(dict(targets=tg, frame=frame), k) for k in axes)
+        f = GF.scale_steps(size, factor, snap, reach)
+        pivot = tg.pivot("scale")
+        for k in axes:
+            tg.apply("scale", pivot, f, axis=k, frame=frame)
+            if len(axes) > 1:
+                tg = X.prepared(X.Targets([dict(i) for i in tg.items], self.app))
+        self.drop_object_lists(tg._whole())
+
+    def _xf_off(self):
         rest = pose_snap(self.app, self._xf_targets, "move")
-        if rest is not None:
-            return GF.into(self.app, rest[0])
-        if GF.get(self.app):
-            if not all(GF.fits(self.app, t) for t in self._xf_targets if isinstance(t, (core.EdObject, core.EdActorMesh)) and t.verts):
-                return (0.0, 0.0, 0.0)
-            vs = [v for st in self._xf_state for v in st.get("verts") or ()]
-            return GF.low(self.app, vs) if vs else GF.to_grid(self.app, self._xf_state[0]["center"]) if self._xf_state else (0.0, 0.0, 0.0)
-        if any(isinstance(t, (core.EdObject, core.EdActorMesh)) and t.verts and wr_ownaxes.tilted(t)
-               for t in self._xf_targets):
-            return (0.0, 0.0, 0.0)
-        los = []
-        for st in self._xf_state:
-            vs = st.get("verts")
-            if vs:
-                los.append([min(v[k] for v in vs) for k in range(3)])
-        if los:
-            return [min(p[k] for p in los) for k in range(3)]
-        return self._xf_state[0]["center"] if self._xf_state else (0.0, 0.0, 0.0)
+        return GF.into(self.app, rest[0]) if rest is not None else (0.0, 0.0, 0.0)
 
     def _xform_cancel(self):
         try:
@@ -6952,8 +7012,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                 if getattr(self, "_shift_held", False):
                     wdy *= 0.1
                 if snap > 0:
-                    lo = self._xf_anchor()
-                    wdy = round((lo[1] + wdy) / snap) * snap - lo[1]
+                    wdy = GF.whole(wdy, snap, self._xf_off()[1])
                 for t, st in zip(self._xf_targets, self._xf_state):
                     if isinstance(t, core.EdObject):
                         t.verts = [(x, y + wdy, z) for (x, y, z) in st["verts"]]
@@ -6970,7 +7029,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             wdx = hit[0] - self._xf_start_hit[0]
             wdz = hit[2] - self._xf_start_hit[2]
             if snap > 0:
-                wdx, _y, wdz = GF.snap_move(self.app, self._xf_anchor(), (wdx, 0.0, wdz), snap, (0, 2))
+                wdx, _y, wdz = GF.whole_steps(self.app, (wdx, 0.0, wdz), snap, (0, 2), self._xf_off())
             for t, st in zip(self._xf_targets, self._xf_state):
                 if isinstance(t, core.EdObject):
                     base = st["verts"]
@@ -6989,6 +7048,8 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             total_dx = (sx - self._down[0])
             drive = total_dy if abs(total_dy) >= abs(total_dx) else total_dx
             factor = max(0.05, 1.0 + drive * 0.01)
+            from wr_editmode import px_size
+            reach = drive * px_size(self, self._xf_pivot)
             mode = getattr(self.app, "scale_axis", "all")
             fx = fy = fz = 1.0
             if mode == "all":
@@ -7001,6 +7062,9 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                 fz = factor
             elif mode == "xz":
                 fx = fz = factor
+            if getattr(self, "_xf_group", None):
+                self._scale_together(self._xf_group, mode, factor, snap, reach)
+                return
             on = getattr(self.app, "own_axes_on", True)
             for t, st in zip(self._xf_targets, self._xf_state):
                 if isinstance(t, core.EdObject):
@@ -7013,14 +7077,14 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                     if snap > 0:
                         if mode in ("all", "xz"):
                             ref = max(sx0, sz0, sy0 if mode == "all" else 0.0)
-                            k = _snap_factor(ref, factor, snap)
+                            k = GF.scale_steps(ref, factor, snap, reach)
                             gx = k if fx != 1.0 else 1.0
                             gy = k if fy != 1.0 else 1.0
                             gz = k if fz != 1.0 else 1.0
                         else:
-                            gx = _snap_factor(sx0, fx, snap)
-                            gy = _snap_factor(sy0, fy, snap)
-                            gz = _snap_factor(sz0, fz, snap)
+                            gx = GF.scale_steps(sx0, fx, snap, reach) if mode == "x" else 1.0
+                            gy = GF.scale_steps(sy0, fy, snap, reach) if mode == "y" else 1.0
+                            gz = GF.scale_steps(sz0, fz, snap, reach) if mode == "z" else 1.0
                     t.verts = [wr_ownaxes.point(v, (cx, cy, cz), (gx, gy, gz), own) for v in st["verts"]]
                 elif hasattr(t, "scale"):
                     v = st["scale"] * factor
@@ -7168,11 +7232,17 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                 items.append(lg)
         if getattr(self.app, "show_actors", True) and "lptas" in f:
             items += list(self.app.doc.actor_meshes)
-        return items
+        return [e for e in items if shown(e)] if self.app.hidden_count else items
 
+
+    def _pick_tiers(self):
+        got = self._pick_tiers_all()
+        if not self.app.hidden_count:
+            return got
+        return [(k, [e for e in items if shown(e)]) for k, items in got]
 
     @_held
-    def _pick_tiers(self):
+    def _pick_tiers_all(self):
         doc = self.app.doc
         fx = []
         if getattr(self.app, "show_actors", True):
@@ -7359,7 +7429,7 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
                 items = [_emd]
             if getattr(self.app, "show_actors", True):
                 items += [a for a in (doc.actor_meshes or ()) if a.verts and a.faces
-                          and not getattr(a, "fx_hidden", False)
+                          and not getattr(a, "fx_hidden", False) and shown(a)
                           and not dn_hides(getattr(self.app, "dn_view", None), a)
                           and getattr(a, "role", None) not in ("fog", "caust")]
             picked = self._pick_pass(items, sx, sy)
@@ -7509,10 +7579,15 @@ class Viewport(_VertModeGL, _RangesGL, _ViewportBase):
             hits = []
             for label, items in self._pick_tiers():
                 h = self._pick_pass(items, sx, sy, gizmo=(label == "gizmo"))
-                if h is not None and h not in hits:
-                    hits.append(h)
-                    if not again:
-                        break
+                near = self._gizmo_hits(items, sx, sy) if label == "gizmo" else []
+                new = [x for x in near + [h] if x is not None and not any(x is y for y in hits)]
+                new = [x for i, x in enumerate(new) if not any(x is y for y in new[:i])]
+                hits += new
+                if label == "gizmo" and len(new) > 1 and not again:
+                    self.app.log("%d markers here: %s. Click the same spot again for the next one."
+                                 % (len(new), ", ".join(x.name or "?" for x in new[:6]) + (", ..." if len(new) > 6 else "")))
+                if new and not again:
+                    break
             if hits:
                 picked = hits[0]
                 cur = getattr(self.app, "selection", None)
@@ -7815,15 +7890,6 @@ def _rot_point(p, pivot, axis, ca, sa):
     if axis == "z":
         return (cx + rx * ca - ry * sa, cy + rx * sa + ry * ca, cz + rz)
     return (cx + rx * ca - rz * sa, cy + ry, cz + rx * sa + rz * ca)
-
-
-def _snap_factor(size, factor, snap):
-    if snap <= 0 or size <= 1e-9 or size < snap:
-        return factor
-    target = round((size * factor) / snap) * snap
-    if target < snap * 0.5:
-        return 1.0
-    return target / size
 
 
 def _rot_basis(rot9, axis, ca, sa):
@@ -8449,11 +8515,15 @@ from wr_soundsync import SoundSyncMixin
 from wr_maker import MakerMixin, preview_gl as maker_gl
 from wr_scenenodes import SceneNodesMixin, place_nodes, bounds as node_bounds
 from wr_pools import LiquidMixin
+from wr_particles import ParticleMixin, emitters_now
+import wr_runway
+from wr_runway import RunwayMixin
 from wr_outcut import CutMixin
 from wr_editmode import pose_snap
 from wr_actorui import ActorEditMixin
 from wr_floorlight import FloorLightMixin
 from wr_addmodel import TplModelMixin
+from wr_tplobj import ModelToObjectsMixin
 from wr_sound import SoundMixin
 from wr_ranges import RangesMixin
 from wr_themeui import ThemeMixin, MenuBar
@@ -8501,7 +8571,8 @@ if _FD is not None:
     _FD.install(Viewport, globals(), GL)
 
 
-class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, ActorEditMixin, FloorLightMixin, FlagsMixin, NewTexMixin, TextTexMixin, SoundMixin, RangesMixin, VertModeMixin, MeshOpsMixin, MeshOps2Mixin, KeyframeMixin, PoseKeyMixin, EditModeMixin, SeparateMixin, CineCamMixin, FaceToolsMixin, Tools2Mixin, NodeScriptMixin, PlaytestOptsMixin, ThemeMixin, SearchMixin, PartsMixin, NodesMixin, DayNightMixin, RotateMixin, HingeMixin, SoundSyncMixin, MakerMixin, DomainDrawMixin, LiquidMixin, CutMixin, ProjectMixin, ExtraFilesMixin):
+class EditorApp(ModelToObjectsMixin, GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, ActorEditMixin, FloorLightMixin, FlagsMixin, NewTexMixin, TextTexMixin, SoundMixin, RangesMixin, VertModeMixin, MeshOpsMixin, MeshOps2Mixin, KeyframeMixin, PoseKeyMixin, EditModeMixin, SeparateMixin, CineCamMixin, FaceToolsMixin, Tools2Mixin, NodeScriptMixin, PlaytestOptsMixin, ThemeMixin, SearchMixin, PartsMixin, NodesMixin, DayNightMixin, RotateMixin, HingeMixin, SoundSyncMixin, MakerMixin, DomainDrawMixin, LiquidMixin, ParticleMixin, RunwayMixin, CutMixin, ProjectMixin, ExtraFilesMixin,
+                HideMixin, ViewsMixin, PlayHereMixin, AutosaveMixin, ModelCheckMixin):
     def __init__(self, root):
         self.root = root
         self.doc = core.EditorDoc()
@@ -8624,7 +8695,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         self.light_preview_auto = True
         self.scale_axis = "all"
         self.own_axes_on = bool(self._load_cfg_value("own_axes_on", True))
-        root.title("Will 3D Engine - EDITOR v0.99 (beta)")
+        root.title("Will 3D Engine - EDITOR v0.99.1 (beta)")
         if (self.theme_name and self.theme_name != "Terminal green")\
                 or self.theme_custom:
             _base = dict(_THEME_DEFAULTS)
@@ -8633,6 +8704,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             for _k, _v in _base.items():
                 if _k in _THEME_DEFAULTS and not _k.startswith("font"):
                     THEME[_k] = _v
+        root.report_callback_exception = self._callback_failed
         root.configure(bg=THEME["bg_main"])
         root.geometry("1400x860")
         self._style()
@@ -8640,6 +8712,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         self._build_layout()
         self._new_level(seed=True)
         self._bind_keys()
+        self.autosave_start()
 
     def _snapshot(self, label=""):
         return {
@@ -8656,7 +8729,8 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             "lightmap_names": list(getattr(self.doc, "lightmap_names", [])),
             "tables": {k: dict(getattr(self.doc, k, None) or {}) for k in
                        ("tpl_renames", "tpl_drops", "tpl_script_edits", "node_script_edits",
-                        "tpl_scripts", "tpl_overrides", "tex_layers")},
+                        "tpl_scripts", "tpl_overrides", "tex_layers", "tpl_preview_src")},
+            "plain": {k: getattr(self.doc, k, None) for k in ("music", "global_sheet", "camera_chunk")},
             "label": label,
         }
 
@@ -8665,6 +8739,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             snap = self._snapshot(label)
         except Exception:
             return
+        self.doc.dirty = True
         self._undo.append(snap)
         if len(self._undo) > self._undo_limit:
             self._undo.pop(0)
@@ -8672,6 +8747,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
 
     def _restore(self, snap):
         keep, group, marks = self.vm_keep(), self.group_mark(), self.faces_mark()
+        hid = self.hide_mark()
         had = (self.doc.objects, self.doc.actor_meshes or [])
         same_tex = self.doc.textures == snap["textures"] and self.doc.lightmap_names == snap["lightmap_names"]
         self.doc.objects  = snap["objects"]
@@ -8686,6 +8762,10 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         self.doc.lightmap_names = list(snap["lightmap_names"])
         for k, t in snap["tables"].items():
             setattr(self.doc, k, dict(t))
+        for k, t in snap["plain"].items():
+            setattr(self.doc, k, t)
+        self._cins_key = self._campath_key = None
+        self.hide_back(hid)
         label = snap["label"]
         self.selection = None
         self.selected = []
@@ -8835,8 +8915,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             cfg = {}
         cfg[key] = val
         try:
-            with open(self._cfg_path(), "w") as fh:
-                json.dump(cfg, fh, indent=1)
+            core.write_file(self._cfg_path(), json.dumps(cfg, indent=1).encode("utf-8"))
             return True
         except Exception:
             return False
@@ -8975,7 +9054,10 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                   justify="left").grid(row=1, column=0, columnspan=2,
                                        sticky="w", pady=(2, 8))
 
+        keep_auto = self.autosave_row(frm, 2)
+
         def save():
+            keep_auto()
             nm = v.get().strip() or core.ANCHOR_PREFIX_DEFAULT
             self.anchor_prefix = nm
             ok = self._save_cfg_value("anchor_prefix", nm)
@@ -8984,7 +9066,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             win.destroy()
 
         bar = ttk.Frame(frm)
-        bar.grid(row=2, column=0, columnspan=2, sticky="we")
+        bar.grid(row=4, column=0, columnspan=2, sticky="we")
         ttk.Button(bar, text="Save", command=save).pack(side="left")
         ttk.Button(bar, text="Reset to default",
                    command=lambda: v.set(core.ANCHOR_PREFIX_DEFAULT)).pack(
@@ -9005,8 +9087,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         cfg["game_root"] = getattr(self, "game_root", None)
         cfg["music_folders"] = list(getattr(self, "_music_folders", ()) or ())
         try:
-            with open(self._cfg_path(), "w") as fh:
-                json.dump(cfg, fh, indent=1)
+            core.write_file(self._cfg_path(), json.dumps(cfg, indent=1).encode("utf-8"))
         except Exception:
             pass
 
@@ -9029,10 +9110,13 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         fm.add_command(label="Extra files…", command=self.extra_files_dialog)
         fm.add_separator()
         fm.add_command(label="Playtest level", command=self.on_playtest, accelerator="F5")
+        fm.add_command(label="Play from here (start where the camera is)", command=self.play_from_here, accelerator="F6")
         fm.add_command(label="Playtest options…", command=self.playtest_options_dialog, accelerator="Shift+F5")
+        fm.add_command(label="Open an earlier playtest copy…", command=self.open_old_playtest)
+        fm.add_command(label="Open an autosaved copy…", command=self.autosave_pick)
         fm.add_command(label="Set playtest exe (box_test.exe)…", command=self.set_playtest_exe)
         fm.add_separator()
-        fm.add_command(label="Quit", command=self.root.quit)
+        fm.add_command(label="Quit", command=self.on_quit)
         m.add_cascade(label="File", menu=fm)
 
         em = tk.Menu(m, tearoff=0, postcommand=self._sync_edit_menu)
@@ -9266,6 +9350,11 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                            variable=V["preview"],
                            command=self._toggle_light_preview)
         vm.add_separator()
+        vm.add_command(label="Hide the selection", command=self.hide_selected, accelerator="Ctrl+H")
+        vm.add_command(label="Show only the selection", command=self.hide_others, accelerator="Shift+H")
+        vm.add_command(label="Show everything hidden", command=self.hide_none, accelerator="Alt+H")
+        vm.add_separator()
+        vm.add_command(label="Camera views…", command=self.views_dialog, accelerator="Ctrl+`")
         vm.add_command(label="Camera settings (FOV, clipping, speeds)…",
                        command=self.camera_settings_dialog)
         vm.add_command(label="Reset view (if objects vanish)",
@@ -9288,11 +9377,15 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                        command=self.object_to_lpta_dialog)
         am.add_command(label="Make buttons, lifts, altars and more…", command=self.maker_dialog)
         am.add_command(label="Water or lava…", command=self.liquid_dialog)
+        am.add_command(label="Particles: smoke, steam, fire, sparks…", command=self.particle_dialog)
+        am.add_command(label="Running lights…", command=self.runway_dialog)
         am.add_command(label="Connect what is selected (what it starts)…", command=self.connect_dialog)
+        am.add_command(label="My own messages…", command=self.messages_dialog)
+        am.add_command(label="All the game's texts and voice lines…", command=self.texts_dialog)
         am.add_command(label="Mixed enemy wave…", command=self.wave_dialog)
         am.add_command(label="Make a swinging door…", command=self.door_dialog)
         am.add_command(label="Match animation to sound…", command=self.sound_sync_dialog)
-        am.add_command(label="Bake LPTA actor back to objects",
+        am.add_command(label="Turn an LPTA actor or .tpl model into objects…",
                        command=self.lpta_to_object_cmd)
         am.add_command(label="Light from the floor under it", command=self.floor_light_selected)
         am.add_command(label="Full brightness (undo floor light)", command=lambda: self.floor_light_selected(False))
@@ -9345,6 +9438,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                        command=self.check_references_cmd)
         tm.add_command(label="Why is my trigger not firing?…",
                        command=self.trigger_check_cmd)
+        tm.add_command(label="Check models (.tpl)…", command=self.model_check_dialog)
         tm.add_command(label="Rebuild collision", command=self.rebuild_collision)
         tm.add_separator()
         tm.add_command(label="Optimise texture list…",
@@ -9716,6 +9810,10 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
     def _key_handlers(self):
         return {
             "new": self.on_new, "open": self.on_open,
+            "play_here": self.play_from_here, "hide_sel": self.hide_selected, "hide_others": self.hide_others,
+            "hide_none": self.hide_none, "views": self.views_dialog,
+            **{"view_go_%d" % i: lambda i=i: self.view_go(i - 1) for i in range(1, 5)},
+            **{"view_keep_%d" % i: lambda i=i: self.view_keep(i - 1) for i in range(1, 5)},
             "save": self.on_save_instant, "playtest": self.on_playtest, "playtest_opts": self.playtest_options_dialog, "save_as": self.on_save,
             "undo": self.undo, "redo": self.redo, "redo_alt": self.redo,
             "copy": self.copy_selection, "paste": self.paste_clipboard,
@@ -10192,11 +10290,13 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             self.log("  animate it with F9 (Animate parts)")
 
     def lpta_to_object_cmd(self):
-        sel = [e for e in self.selected_entities()
-               if isinstance(e, core.EdSnia)]
+        sel = self.models_selected()
+        if sel and any(self.outside_model(s) for s in sel):
+            self.model_to_objects()
+            return
         if not sel:
             messagebox.showinfo("Bake LPTA",
-                                "Select the SNIA instance of an LPTA actor.")
+                                "Select an LPTA actor or a .tpl model first.")
             return
         self.push_undo("bake LPTA to objects")
         total = 0
@@ -10385,6 +10485,8 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
 
     def add_texture_to_list(self, tex_name):
         before = len(self.doc.textures)
+        if tex_name.strip().lower() not in [t.lower() for t in self.doc.textures]:
+            self.push_undo("add texture")
         tid = self.doc.tex_id(tex_name)
         if len(self.doc.textures) > before:
             self.doc.dirty = True
@@ -10432,14 +10534,14 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         if not quiet:
             self.log("Level-light preview: %s%s"
                      % ("on" if self.light_preview else "off",
-                        "  (per-vertex, no shadows -- bake for the real thing)"
+                        "  (all lights, no shadows: bake for the real thing)"
                         if self.light_preview else ""))
         self.vp.request_redraw()
 
     def _auto_light_preview(self):
         if not self.light_preview_auto:
             return
-        want = isinstance(getattr(self, "selection", None), core.EdLight)
+        want = isinstance(getattr(self, "selection", None), core.EdLight) and not self.doc.tex_layers
         if want != self.light_preview:
             self.light_preview = want
             vp = getattr(self, "vp", None)
@@ -11402,6 +11504,8 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         self.logbox.see("end")
 
     def _reset_history(self):
+        self.hide_reset()
+        self.views_changed()
         self._undo.clear()
         self._redo.clear()
         self.selection = None
@@ -11458,6 +11562,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             self.doc.add_snia("start_pos", 30.0, 1.0, 30.0)
             self.doc.add_snia(SHADOW_LIGHT_NAME, *shadow_light_pos(30.0, 0.0, 30.0),
                               script=SHADOW_LIGHT_SHEET)
+            self.doc.dirty = False
         self.refresh_tree()
         self.vp.frame_all()
         self.log("New level. %d object(s), %d spawn point(s)."
@@ -11547,6 +11652,22 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             vp._hold = False
             win.close()
             vp.request_redraw()
+
+    def open_old_playtest(self):
+        import wr_playtest as PT
+        if not self._confirm_discard():
+            return
+        path = filedialog.askopenfilename(title="Earlier playtest copies (newest 20 of each level)",
+                                          initialdir=PT.old_dir(), filetypes=[("Will Rock level", "*.lg")])
+        if not path:
+            return
+        try:
+            self._load_level(path)
+            self.doc.source_path = None
+            self.doc.dirty = True
+            self.log("Opened the copy %s. Save it under a name of your own." % os.path.basename(path))
+        except Exception as e:
+            messagebox.showerror("Open failed", "%s\n\n%s" % (e, traceback.format_exc()))
 
     def on_open(self):
         if not self._confirm_discard():
@@ -11803,6 +11924,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                     "the flat ambient colour. Bake anyway?"):
                 return None
         self.log("Baking lightmap for %d object(s)…" % len(lit))
+        before = self._snapshot("bake lightmap")
         t0 = time.time()
         try:
             atlas, size, layer, stats = self._with_bake_window(
@@ -11815,6 +11937,9 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             messagebox.showerror("Bake failed", "%s\n\n%s"
                                  % (e, traceback.format_exc()))
             return None
+        self._undo = (self._undo + [before])[-self._undo_limit:]
+        self._redo.clear()
+        self.doc.dirty = True
         self.log("  done in %.1f seconds%s" % (
             time.time() - t0, "" if LW.BF.lib() else " (slow way: wr_bakefast.dll is missing or did not load)"))
         self.log("  atlas %dx%d, %d charts, ~%d texels per surface"
@@ -12096,12 +12221,13 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         if not d:
             return
         try:
-            pct_path, n = LX.write_atlas(atlas, size, layer, d)
+            for ln, rgba in stats.get("atlases") or [(layer, atlas)]:
+                pct_path, n = LX.write_atlas(rgba, size, ln, d)
+                self.log("Wrote %s (%d bytes)" % (pct_path, n))
+                self.vp.register_texture_file(ln, pct_path)
         except Exception as e:
             messagebox.showerror("Lightmap", "Could not write the .pct:\n%s" % e)
             return
-        self.log("Wrote %s (%d bytes)" % (pct_path, n))
-        self.vp.register_texture_file(layer, pct_path)
         self.log("  ! the .lg was NOT saved - the new lightmap UVs\n"
                  "    only reach the game once you save it")
 
@@ -12123,22 +12249,11 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         if not path:
             return None
         self.playtest_exe = os.path.abspath(path)
-        cfg = {}
-        try:
-            with open(self._cfg_path()) as fh:
-                cfg = json.load(fh) or {}
-        except Exception:
-            cfg = {}
-        cfg["playtest_exe"] = self.playtest_exe
-        try:
-            with open(self._cfg_path(), "w") as fh:
-                json.dump(cfg, fh, indent=1)
-        except Exception:
-            pass
+        self._save_cfg_value("playtest_exe", self.playtest_exe)
         self.log("Playtest exe: %s" % self.playtest_exe)
         return self.playtest_exe
 
-    def on_playtest(self):
+    def on_playtest(self, here=None):
         import wr_playtest as PT
         if getattr(self, "_playtest_proc", None) is not None and self._playtest_proc.poll() is None:
             self.log("Playtest: the game is still running; close it first.")
@@ -12164,11 +12279,25 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             self.log("Playtest: " + core.NO_GROUND.replace("\n\n", " "))
             messagebox.showwarning("Playtest", core.NO_GROUND)
             return
+        if here is None and self.playtest_opts()["engine"] == "game" and self.playtest_opts().get("at_camera"):
+            import wr_views as VW
+            if VW.floor_under(self.doc, self.vp.cam.eye()) is not None:
+                return self.play_from_here()
+            self.log("Playtest: no floor under the camera, so the game starts at start_pos.")
         path = PT.playtest_path(self.doc)
+        if here is None:
+            PT.keep_old(path)
+        else:
+            path = path[:-len("_playtest.lg")] + "_here.lg"
         try:
             win = LW.for_doc(self.root, "Saving the playtest copy", path, THEME, self.doc)
             try:
-                blob = core.save_lg_copy(self.doc, path, win.step)
+                back = here() if here is not None else None
+                try:
+                    blob = core.save_lg_copy(self.doc, path, win.step)
+                finally:
+                    if back is not None:
+                        back()
                 win.step(1.0, "Done")
             finally:
                 win.close()
@@ -12196,6 +12325,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         def ended(code):
             def show():
                 self.log("Playtest: the game %s." % PT.describe_exit(code))
+                self.play_report(root, bool(_game))
                 if code and (code & 0xFFFFFFFF) >= 0xC0000000:
                     messagebox.showerror("Will Rock", "The game %s while playing this level."
                                          % PT.describe_exit(code))
@@ -12204,20 +12334,28 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             except Exception:
                 pass
         try:
+            if os.path.isfile(PT.marks_path()):
+                os.remove(PT.marks_path())
             _env, _win = self.playtest_env_now()
             _game = PT.find_game_exe(root) if self.playtest_opts()["engine"] == "game" else None
             if self.playtest_opts()["engine"] == "game" and not _game:
                 self.log("Playtest: %s was not found, so the test build is used." % PT.GAME_NAME)
             if _game:
-                _skip = sorted(k for k in _env if k not in ("WR_GOD", "WR_NOCOMICS", "WR_DBGINFO"))
+                _skip = sorted(k for k in _env if k.startswith(("WR_NOF", "WR_NOSP")))
                 if _skip:
                     self.log("  ! some playtest options work only in the test build (File > Playtest options)")
-                _env = {k: v for k, v in _env.items() if k == "WR_GOD"}
+                _g = self.playtest_opts().get("weapons")
+                _env = {k: v for k, v in _env.items() if k in ("WR_GOD", "WR_DBGINFO", "WR_NOAI")}
+                _env.update({"WR_GUNS": "all"} if _g == "all" else {"WR_GUNS": "shovel"} if _g == "shovel only"
+                            else {"WR_GUNS": "none"} if _g == "no weapons" else {})
                 exe = _game
+            _env["WR_MARKS"] = PT.marks_path()
+            _env.setdefault("WR_DBGINFO", "0")
             self._playtest_proc = (PT.launch_game if _game else PT.launch)(
                 exe, root, path, on_exit=ended, env_extra=_env, windowed=_win)
-            if _env:
-                self.log("Playtest options: %s" % ", ".join("%s=%s" % kv for kv in sorted(_env.items())))
+            _said = ["%s=%s" % kv for kv in sorted(_env.items()) if kv[0] != "WR_MARKS" and kv != ("WR_DBGINFO", "0")]
+            if _said:
+                self.log("Playtest options: %s" % ", ".join(_said))
         except OSError as e:
             messagebox.showerror("Playtest", "Could not start %s:\n\n%s" % (exe, e))
             return
@@ -12252,6 +12390,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             finally:
                 win.close()
             self.log("Saved %s (%d bytes)" % (os.path.basename(path), len(blob)))
+            self.views_saved(was, path)
             if project_of(path) != getattr(self, "_pj_last", None):
                 self.pj_changed()
             self._pj_memo = None
@@ -12304,11 +12443,56 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         except Exception as e:
             messagebox.showerror("Save failed", "%s\n\n%s" % (e, traceback.format_exc()))
 
-    def _confirm_discard(self):
-        if self.doc.dirty and self.doc.objects:
-            return messagebox.askyesno("Discard changes?",
-                                       "The level has unsaved changes. Discard them?")
+    def unapplied_keys(self):
+        w = getattr(self, "_pose_window", None)
+        return w is not None and any(r.dirty for r in w.rigs.values())
+
+    def _ask_to_save(self, title, verb):
+        keys = self.unapplied_keys()
+        if not (self.doc.dirty or keys or self.has_unapplied_script()):
+            return True
+        ans = messagebox.askyesnocancel(
+            title,
+            "%s has changes that are not saved.%s\n\n"
+            "Yes  = Save and %s\nNo   = %s and lose them\nCancel = Go back"
+            % (os.path.basename(self.doc.source_path or "The new level"),
+               "\nThe keys in Animate parts are not applied yet; Yes applies them too." if keys else "",
+               verb, verb.capitalize()))
+        if ans is None:
+            return False
+        if ans:
+            self.doc.dirty = True
+            if keys:
+                self._pose_window.apply()
+            self.on_save_instant()
+            return not self.doc.dirty
         return True
+
+    def on_quit(self):
+        if self._ask_to_save("Save before closing?", "close"):
+            self.root.destroy()
+
+    def _confirm_discard(self):
+        return self._ask_to_save("Save this level first?", "go on")
+
+    def _callback_failed(self, kind, value, tb):
+        text = "".join(traceback.format_exception(kind, value, tb))
+        sys.stderr.write(text)
+        path = os.path.join(os.path.dirname(self._cfg_path()), "wr_lgedit_errors.txt")
+        try:
+            import time
+            old = ""
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    old = fh.read()[-200000:]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(old + time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n")
+        except OSError:
+            pass
+        try:
+            self.log("  !! Something went wrong: %s. Details are in %s" % (value or kind.__name__, os.path.basename(path)))
+        except Exception:
+            pass
 
     def refresh_tree(self):
         try:
@@ -12326,7 +12510,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         obj = self.tree.insert("", "end", text="Objects (%d)" % len(self.doc.objects), open=True)
         for o in self.doc.objects:
             tag = "◆ domain" if o.is_domain else "▣ mesh"
-            iid = self.tree.insert(obj, "end", text="%s   %s" % (o.name, tag))
+            iid = self.tree.insert(obj, "end", text="%s   %s%s" % (o.name, tag, "" if shown(o) else "   (hidden)"))
             self._tree_map[iid] = o
 
         place_nodes(self.doc)
@@ -12338,7 +12522,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
 
         sn = self.tree.insert("", "end", text="SNIA (%d)" % len(self.doc.snias), open=True)
         for s in self.doc.snias:
-            iid = self.tree.insert(sn, "end", text="⌖ %s" % s.name)
+            iid = self.tree.insert(sn, "end", text="⌖ %s%s" % (s.name, "" if shown(s) else "   (hidden)"))
             self._tree_map[iid] = s
 
         lt = self.tree.insert("", "end", text="Lights (%d)" % len(self.doc.lights), open=False)
@@ -13107,7 +13291,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             try:
                 self.push_undo("edit object")
                 o.name = name_v.get().strip() or o.name
-                ncx, ncy, ncz = (self._snap_val(float(w.get())) if _edited(w) else v0
+                ncx, ncy, ncz = (float(w.get()) if _edited(w) else v0
                                  for w, v0 in ((cx, _c0[0]), (cy, _c0[1]), (cz, _c0[2])))
                 nsx, nsy, nsz = (max(0.01, float(w.get())) if _edited(w) else v0
                                  for w, v0 in ((sx, _sz0[0]), (sy, _sz0[1]), (sz, _sz0[2])))
@@ -13358,13 +13542,23 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                                if (s.name or "").lower().startswith("start_pos")
                                else ""))
 
-        def _set_scale(v):
+        _last = [None, 0.0]
+
+        def _step(kind, slide):
+            now = time.time()
+            if not slide or _last[0] != kind or now - _last[1] > 1.0:
+                self.push_undo(kind)
+            _last[:] = [kind if slide else None, now]
+
+        def _set_scale(v, slide=False):
+            _step("scale actor", slide)
             s.scale = max(0.01, round(float(v), 4))
             sc.set(round(s.scale, 4))
             self.doc.dirty = True
             self.vp.request_redraw()
 
-        def _set_head(deg):
+        def _set_head(deg, slide=False):
+            _step("turn actor", slide)
             core.set_snia_heading(s, float(deg) % 360.0)
             yaw.set(round(s.yaw, 1))
             _refresh_fwd()
@@ -13383,7 +13577,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         sld = ttk.Scale(f, from_=0.05, to=6.0, orient="horizontal")
         sld.set(float(s.scale or 1.0))
         sld.grid(row=r, column=0, columnspan=2, sticky="we"); r += 1
-        sld.configure(command=lambda v: _set_scale(v))
+        sld.configure(command=lambda v: _set_scale(v, True))
         ttk.Label(f, text="uniform only \u2014 a SNIA matrix has one scale, so "
                           "there is nothing to stretch",
                   font=THEME["font_small"], foreground=THEME["fg_dim"],
@@ -13403,7 +13597,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         hsld = ttk.Scale(f, from_=0.0, to=359.0, orient="horizontal")
         hsld.set(float(s.yaw))
         hsld.grid(row=r, column=0, columnspan=2, sticky="we"); r += 1
-        hsld.configure(command=lambda v: _set_head(v))
+        hsld.configure(command=lambda v: _set_head(v, True))
         ttk.Label(f, text="or pick the Rotate tool (3) and drag it in the "
                           "viewport \u2014 the arrow follows",
                   font=THEME["font_small"], foreground=THEME["fg_dim"],
@@ -13463,7 +13657,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                     self.log("  %d script line(s) that named it follow" % _refs)
                 s.tpl = self.doc.tpl_source(tpl.get().strip())
                 s.cls = cls.get().strip()
-                s.pos = tuple(self._snap_val(float(w.get())) if str(w.get()).strip() != t0 else v0
+                s.pos = tuple(float(w.get()) if str(w.get()).strip() != t0 else v0
                               for w, t0, v0 in zip((px, py, pz), _pos_txt0, _pos0))
                 if str(sc.get()).strip() != _sc_txt0:
                     s.scale = float(sc.get())
@@ -14090,6 +14284,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             initialvalue=self.doc.unique_object_name("Box", stem=True))
         if not name:
             return
+        self.push_undo("add")
         o = self.doc.add_box(name, 0, 20, 0, 10, 0, 20,
                              tex=self.doc.textures[0] if self.doc.textures else "white")
         self._select_new(o)
@@ -14958,8 +15153,8 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         if not name:
             return
         name = WTX.BUILTIN.get(name.strip().lower(), (name,))[0]
+        self.push_undo("add texture")
         self.doc.tex_id(name.strip())
-        self.doc.dirty = True
         self.refresh_tree()
         self.log("Added texture '%s'." % name.strip())
 
@@ -15341,15 +15536,13 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         objs = self._sel_objects(1)
         if not objs:
             return
-        lo, hi = core.objects_bbox(objs)
         vals = self._form("Array", [
             (None, "Duplicate the selection along an axis.\n"
                    "Leave spacing blank to butt copies edge to edge.",
              "note", None, None),
             ("axis",   "Axis",              "choice", "x", ("x", "y", "z")),
             ("count",  "Count (incl. original)", "int", 4, None),
-            ("spacing", "Spacing (blank = size)", "str",
-             round(hi[0] - lo[0], 3), None),
+            ("spacing", "Spacing (blank = size)", "str", "", None),
             (None, "Optional second axis makes a grid:", "note", None, None),
             ("axis2",  "2nd axis",          "choice", "(none)",
              ("(none)", "x", "y", "z")),
@@ -15805,7 +15998,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         if not kinds:
             self.log("Select by name: no entity kinds ticked.")
             return
-        hits = core.select_by_pattern(self.doc, vals["pattern"], kinds=kinds)
+        hits = [h for h in core.select_by_pattern(self.doc, vals["pattern"], kinds=kinds) if shown(h)]
         if vals["add"]:
             cur = self.selected_entities()
             hits = cur + [h for h in hits if h not in cur]
@@ -15831,7 +16024,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         ])
         if not vals or not vals["tex"]:
             return
-        hits = core.select_by_texture(self.doc, vals["tex"])
+        hits = [h for h in core.select_by_texture(self.doc, vals["tex"]) if shown(h)]
         if vals["add"]:
             base = self.selected_entities()
             hits = base + [h for h in hits if h not in base]
@@ -16911,6 +17104,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         for lg in doc.lights:
             if str(lg.ltype).lower() in want_lt:
                 hits.append(lg)
+        hits = [h for h in hits if shown(h)]
         for e in seeds:
             if e not in hits:
                 hits.append(e)
@@ -16918,9 +17112,9 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
         self.log("Selected %d similar item(s)." % len(hits))
 
     def select_all(self):
-        ents = list(self.doc.objects) + list(self.doc.snias) + list(self.doc.lights)
+        ents = [e for e in list(self.doc.objects) + list(self.doc.snias) + list(self.doc.lights) if shown(e)]
         self.set_selection(ents)
-        self.log("Selected all %d item(s)." % len(ents))
+        self.log("Selected all %d item(s)%s." % (len(ents), " that are not hidden" if self.hidden_count else ""))
 
     def select_none(self):
         self.clear_selection()
@@ -16929,7 +17123,7 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
     def select_invert(self):
         cur = set(id(e) for e in self.selected_entities())
         ents = [e for e in (list(self.doc.objects) + list(self.doc.snias)
-                            + list(self.doc.lights)) if id(e) not in cur]
+                            + list(self.doc.lights)) if id(e) not in cur and shown(e)]
         self.set_selection(ents)
         self.log("Inverted selection: %d item(s)." % len(ents))
 
@@ -17022,9 +17216,17 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
             return
         for ln in lines:
             self.log(ln)
+        faults = self.model_check_level()
+        for nm, bad, _w in faults:
+            for t in bad:
+                self.log("  !! model %s - %s" % (nm, t))
         self.log("═══ end ═══")
         tail = lines[-1] if lines else ""
-        if "No warnings" in tail:
+        if faults:
+            messagebox.showwarning("Validate level", "%d model(s) this level uses have faults that can crash the game:"
+                                   "\n\n%s\n\n%s\n\nThe full report is in the log pane."
+                                   % (len(faults), ", ".join(f[0] for f in faults[:8]), tail))
+        elif "No warnings" in tail:
             messagebox.showinfo("Validate level",
                                 "No problems found.\n\nFull report is in the log.")
         else:
@@ -17710,9 +17912,6 @@ class EditorApp(GridFitMixin, SceneNodesMixin, TplModelMixin, UnstretchMixin, Ac
                  "(meshes by their lowest corner, the rest by position)."
                  % (n, len(ents), st))
 
-    def _snap_val(self, v):
-        return core.snap(v, self.snap) if self.snap > 0 and not GF.get(self) else v
-
     def _getting_started(self):
         self._text_window("Will Rock level editor - start here", GETTING_STARTED)
 
@@ -17730,7 +17929,8 @@ def main():
         print("[wr_lgedit] pyopengltk not found - using the 2D top-down canvas "
               "fallback. For the 3D viewport install: pip install pyopengltk PyOpenGL")
     root = tk.Tk()
-    EditorApp(root)
+    app = EditorApp(root)
+    root.protocol("WM_DELETE_WINDOW", app.on_quit)
     root.mainloop()
 
 

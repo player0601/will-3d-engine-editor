@@ -930,11 +930,14 @@ class VertModeGL(object):
     def _vm_cache(self, o):
         import numpy as np
         key = (id(o), id(o.faces), len(o.faces), len(o.verts))
-        c = getattr(self, "_vmc", None)
-        if c is None or c[0] != key:
+        memo = self.__dict__.setdefault("_vmc", {})
+        c = memo.get(id(o))
+        if c is None or c[0] != key or c[3] is not o.faces:
             f = np.array([t[:3] for t in o.faces], dtype=np.uint32).reshape(-1, 3)
             e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
-            c = self._vmc = (key, np.unique(e, axis=0), np.unique(f))
+            if len(memo) > 5000:
+                memo.clear()
+            c = memo[id(o)] = (key, np.unique(e, axis=0), np.unique(f), o.faces)
         return c[1], c[2]
 
     def _vert_hit(self, sx, sy, only_selected=False):
@@ -971,10 +974,11 @@ class VertModeGL(object):
         app = self.app
         if not (getattr(app, "vert_mode", False) or getattr(app, "show_verts", False)):
             return []
-        out = []
+        out, seen = [], set()
         for e in [app.vm_object()] + list(app.selected_entities()):
             if isinstance(e, (core.EdObject, core.EdActorMesh)) and e.verts and e.faces \
-                    and not any(e is x for x in out):
+                    and id(e) not in seen:
+                seen.add(id(e))
                 out.append(e)
         return out
 

@@ -540,6 +540,8 @@ SECTIONS = {
     }, "a water mesh"),
     "RUNWAY_LIGHT": ("A row of lamps that flash one after the other.", {
         "nLight": "i - how many (default 10)", "timeOn": "f - seconds each one is on (default 0.5)",
+        "between": "i - only for the editor: extra lamps between two points", "back": "i - only for the editor: there and back",
+        "round": "i - only for the editor: rounded path",
     }, "a runway light SNIA"),
     "SHINE": ("The always-on glow of a flare actor.", {
         "isOn": "b", "size": "f", "color": "col", "texture": "s",
@@ -1087,6 +1089,22 @@ CATALOG = {
         ("flare", "Light flare"), ("ripple", "Water ripple"),
         ("sfx_flame", "Torch/fire. Its template must have a node named FLAME*, "
                       "and the [FLAME] sheet's int keys need numbers, not Yes"),
+        ("sob_blade", "Swinging blade trap. [SOB_BLADE] trackObj and killArea name the nodes of its model that move and kill"),
+        ("barrel", "Breakable barrel that hurts what is near it. Its model needs the node geom_debris"),
+        ("mirror", "Breakable mirror. Its model needs the node geom_debris"),
+        ("tripod", "Breakable tripod with a flame. Its model needs the node geom_debris"),
+        ("sfx_waterfall", "Waterfall foam, at the nodes named &h_&nc_area of its model (at most 9)"),
+        ("sfx_water_stream", "Jet of water. Its model needs the node emitter; [WATER] height and size"),
+        ("sfx_fountain", "Fountain. Its model needs the nodes &h_&nc_AreaTop, AreaMed, AreaBot and AreaDrops"),
+        ("sfx_altar", "Lightning altar. Its model needs the nodes emitter_bottom and emitter_top; START and STOP"),
+        ("sfx_portal", "Portal with flames and sparks. Its model needs the node emitter; START works once"),
+        ("sfx_mirrors", "Light beam of the mirror puzzle in 5_3. Hidden until UNLOCK"),
+        ("flame", "Yellow to red fire made of particles. Needs no model, gives no light, hurts nobody"),
+        ("smoke", "Dark smoke, rises from the actor. Needs no model. [ANIM] emitTime and delayTime make it come in puffs"),
+        ("steam", "White steam, rises from the actor. Needs no model. [ANIM] emitTime and delayTime as for smoke"),
+        ("gas", "Small pale specks. Needs no model. [GEOM] object = a level object they rise from, every face of it"),
+        ("spark", "Small sparks, again and again, the way the actor faces. Needs no model"),
+        ("runway_light", "Light that jumps along a path. Make it with Actors > Running lights: its model must be a path, with any other model nothing appears. Always on"),
         ("wr_ui_cherep", "The menu skull (ui.lg). Finds the node named cherep* "
                          "and runs a hard-coded 4x4, 16-frame, 2 s looping "
                          "sprite-sheet animation on it; takes no properties"),
