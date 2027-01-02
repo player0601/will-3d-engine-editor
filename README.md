@@ -5,7 +5,9 @@ starts new ones, bakes the light and starts the level in the game with one key.
 
 **Version 0.99.1 (beta)**, see [what is new](CHANGELOG.md). You need your own copy of Will Rock. No game models, textures, sounds or levels are included.
 
-<!-- a screenshot of the editor: put it in docs/images and write ![The editor](docs/images/editor.jpg) here -->
+![An arena level, with a pickup's script open](docs/images/editor_arena.webp)
+
+![A lava cave with portals, shown live in the editor](docs/images/editor_lava.webp)
 
 ## What it does
 
